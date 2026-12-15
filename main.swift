@@ -1329,7 +1329,7 @@ struct RootView: View {
 
 final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let popover = NSPopover()
+    var popover: NSPopover?   // создаётся на время показа: его окно держит ~3 МБ графической памяти
     let store = Store()
     let queue = DispatchQueue(label: "portly.refresh")
     var refreshing = false
@@ -1346,11 +1346,6 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.target = self
         item.button?.action = #selector(toggle)
 
-        popover.behavior = .transient
-        popover.animates = true
-        popover.delegate = self
-        popover.appearance = NSAppearance(named: .darkAqua)
-
         store.onRefresh = { [weak self] in self?.refresh() }
         bag = store.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.updateButton() } }
         refresh()
@@ -1364,6 +1359,8 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         refreshing = true
         queue.async {
             let s = collect()
+            // Сбор списка каждые 5 с порождает лишние страницы кучи — возвращаем их системе
+            malloc_zone_pressure_relief(nil, 0)
             DispatchQueue.main.async {
                 self.refreshing = false
                 self.store.servers = s
@@ -1381,7 +1378,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func toggle() {
-        if popover.isShown { popover.performClose(nil); return }
+        if let p = popover { p.performClose(nil); return }
         guard let button = item.button else { return }
         store.history = []
         store.page = .list
@@ -1390,9 +1387,15 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // Вид создаётся на время показа и освобождается при закрытии — в фоне память не тратится
         let host = NSHostingController(rootView: RootView().environmentObject(store))
         host.sizingOptions = .preferredContentSize
-        popover.contentViewController = host
+        let p = NSPopover()
+        p.behavior = .transient
+        p.animates = true
+        p.delegate = self
+        p.appearance = NSAppearance(named: .darkAqua)
+        p.contentViewController = host
+        popover = p
         NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        p.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         refresh()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in
             self?.handle(e) ?? e
@@ -1411,7 +1414,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         switch e.keyCode {
         case 53:  // Esc
-            if store.page == .list { popover.performClose(nil) } else { store.goBack() }
+            if store.page == .list { popover?.performClose(nil) } else { store.goBack() }
             return nil
         case 123: // ←
             if store.page != .list { store.goBack(); return nil }
@@ -1424,7 +1427,12 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func popoverDidClose(_ n: Notification) {
         if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
         store.optionDown = false
-        popover.contentViewController = nil
+        // Отпускаем панель целиком (вид и окно) и через секунду отдаём освободившуюся память системе
+        DispatchQueue.main.async {
+            self.popover?.contentViewController = nil
+            self.popover = nil
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { malloc_zone_pressure_relief(nil, 0) }
     }
 }
 

@@ -38,7 +38,7 @@ Portly sits in the menu bar with a counter of running servers. Click it to see w
 - **Useful details**: project folder, PID, memory including child processes, CPU and uptime.
 - **Actions**: open in browser (only offered when the port really speaks HTTP), open via LAN IP, copy the address or full command, reveal the folder in Finder, stop (hold <kbd>⌥</kbd> to force kill), or stop a whole group.
 - **Hide what you don't care about**: hidden servers disappear from the menu and the counter, and stay hidden across restarts.
-- **Lightweight**: a single Swift file, no dependencies, about 30 MB of memory and near-zero CPU when idle. The panel's views only exist while it is open.
+- **Lightweight**: a single Swift file, no dependencies, about 12 MB of memory in the background (around 20 MB after the panel has been opened) and near-zero CPU when idle. The panel only exists while it is open.
 
 - **English and Russian**: the interface follows your system language. To force one, run `defaults write local.portly lang en` (or `ru`) and restart Portly.
 
