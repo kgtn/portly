@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot-ru.png" width="424" alt="Панель Portly: dev-серверы, сгруппированные по приложению, которое их запустило">
+  <img src="docs/screenshot-ru.png" width="340" alt="Панель Portly: dev-серверы, сгруппированные по приложению, которое их запустило">
 </p>
 
 ---

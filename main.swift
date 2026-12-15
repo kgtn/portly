@@ -482,7 +482,7 @@ enum P {
     static let red = Color(hex: 0xFF8585)
     static let background = LinearGradient(colors: [Color(hex: 0x232732), Color(hex: 0x191E2A)],
                                            startPoint: .topLeading, endPoint: .bottomTrailing)
-    static let width: CGFloat = 424
+    static let width: CGFloat = 340
 }
 
 let frameworks: [(String, String)] = [
@@ -684,10 +684,32 @@ final class Store: ObservableObject {
     }
 }
 
+// MARK: - Типографика и размеры
+
+/// Шкала в духе нативных панелей macOS (Control Center, Wi-Fi): основной текст 13, подписи 11.
+enum T {
+    static let title = Font.system(size: 15, weight: .semibold)        // «Portly»
+    static let pageTitle = Font.system(size: 14, weight: .semibold)    // заголовок вложенного экрана
+    static let body = Font.system(size: 13)
+    static let bodyStrong = Font.system(size: 13, weight: .semibold)
+    static let small = Font.system(size: 12)
+    static let caption = Font.system(size: 11)
+    static let section = Font.system(size: 11, weight: .semibold)      // заголовки групп и разделов
+    static let port = Font.system(size: 12, weight: .semibold, design: .monospaced)
+    static let mono = Font.system(size: 12, design: .monospaced)
+}
+
+enum M {
+    static let inset: CGFloat = 14       // поля панели слева и справа
+    static let rowHeight: CGFloat = 42
+    static let icon: CGFloat = 26        // кнопки-иконки
+    static let radius: CGFloat = 7       // подсветка строк и кнопок
+}
+
 // MARK: - Элементы
 
 struct HoverStyle: ButtonStyle {
-    var radius: CGFloat = 8
+    var radius: CGFloat = M.radius
     var danger = false
     func makeBody(configuration: Configuration) -> some View {
         HoverBody(configuration: configuration, radius: radius, danger: danger)
@@ -735,13 +757,13 @@ struct RadioWaves: Shape {
 }
 
 struct Logo: View {
-    var size: CGFloat = 34
+    var size: CGFloat = 26
     var color: Color = Color(hex: 0xF5F7FF)
     var dot: Color = P.green
     var body: some View {
         ZStack {
-            RadioWaves().stroke(color, style: StrokeStyle(lineWidth: 1.65 * size / 24, lineCap: .round))
-            Circle().fill(dot).frame(width: 4.9 * size / 24, height: 4.9 * size / 24)
+            RadioWaves().stroke(color, style: StrokeStyle(lineWidth: 1.8 * size / 24, lineCap: .round))
+            Circle().fill(dot).frame(width: 5 * size / 24, height: 5 * size / 24)
         }
         .frame(width: size, height: size)
     }
@@ -750,18 +772,18 @@ struct Logo: View {
 struct IconButton: View {
     let symbol: String
     let help: String
-    var width: CGFloat = 33
-    var height: CGFloat = 33
+    var width: CGFloat = M.icon
+    var height: CGFloat = M.icon
     var rotation: Double = 0
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .rotationEffect(.degrees(rotation))
                 .frame(width: width, height: height)
         }
-        .buttonStyle(HoverStyle())
+        .buttonStyle(HoverStyle(radius: 6))
         .foregroundColor(P.soft)
         .help(help)
     }
@@ -771,24 +793,24 @@ struct CountBadge: View {
     let n: Int
     var body: some View {
         Text("\(n)")
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: 10.5, weight: .medium)).monospacedDigit()
             .foregroundColor(Color(hex: 0xC6CBD7))
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .frame(minWidth: 20)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08)))
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .frame(minWidth: 16)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.09)))
     }
 }
 
 struct PortBadge: View {
     let s: Server
     var body: some View {
-        HStack(spacing: 7) {
-            Circle().fill(s.tone).frame(width: 7, height: 7)
-            Text(verbatim: "\(s.port)").font(.system(size: 14, weight: .semibold, design: .monospaced))
+        HStack(spacing: 5) {
+            Circle().fill(s.tone).frame(width: 6, height: 6)
+            Text(verbatim: "\(s.port)").font(T.port)
         }
         .foregroundColor(s.tone)
-        .frame(width: 72, height: 28)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(s.tone.opacity(0.10)))
+        .frame(width: 60, height: 22)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(s.tone.opacity(0.11)))
         .help(s.kindTitle)
     }
 }
@@ -796,17 +818,16 @@ struct PortBadge: View {
 struct GroupLogo: View {
     let path: String?
     let group: String
-    var size: CGFloat = 23
+    var size: CGFloat = 16
     var body: some View {
         if let p = path {
             Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: size, height: size)
         } else {
             Image(systemName: group == L("Автозапуск", "Autostart") ? "clock.arrow.circlepath" : "server.rack")
-                .font(.system(size: size * 0.5, weight: .medium))
+                .font(.system(size: size * 0.55, weight: .medium))
                 .foregroundColor(P.soft)
-                .frame(width: size - 3, height: size - 3)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.09)))
                 .frame(width: size, height: size)
+                .background(RoundedRectangle(cornerRadius: size * 0.25, style: .continuous).fill(Color.white.opacity(0.10)))
         }
     }
 }
@@ -817,24 +838,24 @@ struct ServerRow: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 14) {
+            HStack(spacing: 10) {
                 PortBadge(s: s)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(s.title).font(.system(size: 15, weight: .semibold)).kerning(-0.24).lineLimit(1)
-                    Text(s.service + "  ·  " + fmtUptime(s.etime))
-                        .font(.system(size: 12.5)).foregroundColor(P.muted).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(s.title).font(T.bodyStrong).lineLimit(1)
+                    Text(s.service + " · " + fmtUptime(s.etime))
+                        .font(T.caption).foregroundColor(P.muted).lineLimit(1)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
                 Text(restore ? L("Показать", "Show") : fmtMem(s.memKB))
-                    .font(.system(size: 13)).monospacedDigit().foregroundColor(P.second)
+                    .font(T.caption).monospacedDigit().foregroundColor(P.second)
                 Image(systemName: restore ? "eye" : "chevron.right")
-                    .font(.system(size: restore ? 13 : 11, weight: .semibold))
+                    .font(.system(size: restore ? 11 : 9, weight: .semibold))
                     .foregroundColor(Color(hex: 0x8F96A9))
             }
-            .padding(.leading, 11).padding(.trailing, 10)
-            .frame(height: 57)
+            .padding(.horizontal, 8)
+            .frame(height: M.rowHeight)
         }
-        .buttonStyle(HoverStyle(radius: 11))
+        .buttonStyle(HoverStyle())
         .help(restore ? L("Вернуть в список", "Show in the list again") : s.kindTitle + " · " + s.title)
     }
 }
@@ -848,15 +869,15 @@ struct ActionRow<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 11) {
-                Image(systemName: symbol).font(.system(size: 14)).frame(width: 18)
+            HStack(spacing: 9) {
+                Image(systemName: symbol).font(.system(size: 12.5)).frame(width: 16)
                     .foregroundColor(danger ? P.red : Color(hex: 0xBEC6D8))
-                Text(title).kerning(-0.13).foregroundColor(danger ? P.red : P.text)
-                Spacer(minLength: 8)
+                Text(title).font(T.body).foregroundColor(danger ? P.red : P.text)
+                Spacer(minLength: 6)
                 trailing
             }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .frame(minHeight: 41)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 30)
         }
         .buttonStyle(HoverStyle(danger: danger))
     }
@@ -872,9 +893,9 @@ struct Switch: View {
     let on: Bool
     var body: some View {
         Capsule().fill(on ? Color(hex: 0x2BC184) : Color(hex: 0x676E7F))
-            .frame(width: 33, height: 20)
+            .frame(width: 28, height: 16)
             .overlay(alignment: on ? .trailing : .leading) {
-                Circle().fill(.white).frame(width: 16, height: 16).padding(2).shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
+                Circle().fill(.white).frame(width: 12, height: 12).padding(2).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
             }
             .animation(.easeOut(duration: 0.16), value: on)
     }
@@ -886,14 +907,14 @@ struct SubHeader<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 9) {
+            HStack(spacing: 4) {
                 IconButton(symbol: "chevron.left", help: L("Назад", "Back")) { st.goBack() }
-                Text(title).font(.system(size: 17, weight: .semibold)).kerning(-0.4).lineLimit(1)
+                Text(title).font(T.pageTitle).lineLimit(1)
                 Spacer(minLength: 4)
                 trailing
             }
-            .padding(.horizontal, 14)
-            .frame(height: 61)
+            .padding(.leading, 8).padding(.trailing, 10)
+            .frame(height: 44)
             Rule()
         }
     }
@@ -908,17 +929,17 @@ struct EmptyState: View {
     let title: String
     var subtitle: String?
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
             if let s = symbol {
-                Image(systemName: s).font(.system(size: 30)).foregroundColor(P.muted)
+                Image(systemName: s).font(.system(size: 24)).foregroundColor(P.muted)
             } else {
-                Logo(size: 35, color: P.muted, dot: P.muted)
+                Logo(size: 28, color: P.muted, dot: P.muted)
             }
-            Text(title).font(.system(size: 16, weight: .semibold))
-            if let sub = subtitle { Text(sub).font(.system(size: 13)).foregroundColor(P.second).multilineTextAlignment(.center) }
+            Text(title).font(T.bodyStrong)
+            if let sub = subtitle { Text(sub).font(T.small).foregroundColor(P.second).multilineTextAlignment(.center) }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 48).padding(.horizontal, 15)
+        .padding(.vertical, 32).padding(.horizontal, M.inset)
     }
 }
 
@@ -941,30 +962,43 @@ struct FitScroll<Content: View>: View {
     }
 }
 
+/// Отступы содержимого вложенных экранов.
+struct PageBody<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content }
+            .padding(.horizontal, 6).padding(.vertical, 8)
+    }
+}
+
+struct PageRule: View {
+    var body: some View { Rule().padding(.horizontal, 8).padding(.vertical, 6) }
+}
+
 // MARK: - Экраны
 
 struct ListPage: View {
     @EnvironmentObject var st: Store
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 5) {
-                HStack(spacing: 13) {
+            HStack(spacing: 2) {
+                HStack(spacing: 10) {
                     Logo()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Portly").font(.system(size: 20, weight: .semibold)).kerning(-0.56)
-                        Text(plural(st.visible.count) + "  ·  " + fmtMem(st.totalMem))
-                            .font(.system(size: 13)).monospacedDigit().foregroundColor(P.second)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Portly").font(T.title)
+                        Text(plural(st.visible.count) + " · " + fmtMem(st.totalMem))
+                            .font(T.caption).monospacedDigit().foregroundColor(P.second)
                     }
                 }
                 Spacer()
                 IconButton(symbol: "arrow.clockwise", help: L("Обновить список", "Refresh"), rotation: st.spin) { st.refreshTapped() }
                 IconButton(symbol: "gearshape", help: L("Настройки", "Settings")) { st.go(.settings) }
             }
-            .padding(.leading, 21).padding(.trailing, 17)
-            .frame(height: 80)
+            .padding(.leading, M.inset).padding(.trailing, 9)
+            .frame(height: 54)
 
             if st.visible.isEmpty {
-                Rule().padding(.horizontal, 21)
+                Rule().padding(.horizontal, M.inset)
                 EmptyState(symbol: nil, title: L("Всё тихо", "All quiet"),
                            subtitle: L("Нет запущенных серверов", "No servers are running"))
             } else {
@@ -977,32 +1011,32 @@ struct ListPage: View {
 
             VStack(spacing: 0) {
                 Rule()
-                HStack(spacing: 8) {
+                HStack(spacing: 4) {
                     Button { st.go(.hidden) } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "eye.slash").font(.system(size: 13))
+                        HStack(spacing: 6) {
+                            Image(systemName: "eye.slash").font(.system(size: 11.5))
                             Text(L("Скрытые", "Hidden"))
-                            CountBadge(n: st.hidden.count)
+                            if !st.hidden.isEmpty { CountBadge(n: st.hidden.count) }
                         }
-                        .padding(.horizontal, 10).frame(height: 34)
+                        .padding(.horizontal, 8).frame(height: 26)
                     }
-                    .buttonStyle(HoverStyle())
+                    .buttonStyle(HoverStyle(radius: 6))
                     Spacer()
                     Button { NSApp.terminate(nil) } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "power").font(.system(size: 13))
+                        HStack(spacing: 6) {
+                            Image(systemName: "power").font(.system(size: 11.5))
                             Text(L("Выйти", "Quit"))
                             Text("⌘Q").foregroundColor(P.muted)
                         }
-                        .padding(.horizontal, 10).frame(height: 34)
+                        .padding(.horizontal, 8).frame(height: 26)
                     }
-                    .buttonStyle(HoverStyle())
+                    .buttonStyle(HoverStyle(radius: 6))
                     .help(L("Выйти из Portly", "Quit Portly"))
                 }
-                .font(.system(size: 13))
+                .font(T.small)
                 .foregroundColor(Color(hex: 0xC4C9D6))
-                .padding(.horizontal, 11).padding(.vertical, 9)
-                .background(Color.black.opacity(0.055))
+                .padding(.horizontal, 6).padding(.vertical, 5)
+                .background(Color.black.opacity(0.06))
             }
         }
     }
@@ -1015,31 +1049,29 @@ struct GroupSection: View {
         let items = st.visible.filter { $0.group == group }
         let open = !st.collapsed.contains(group)
         VStack(spacing: 0) {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Button { st.toggleCollapse(group) } label: {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 6) {
                         GroupLogo(path: items.first?.groupAppPath, group: group)
-                        Text(group).font(.system(size: 13, weight: .semibold)).kerning(-0.12)
-                            .foregroundColor(Color(hex: 0xCDCFD9)).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                        Text(group).font(T.section).foregroundColor(P.second).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .bold))
                             .foregroundColor(P.muted).rotationEffect(.degrees(open ? 0 : -90))
                         if !open { CountBadge(n: items.count) }
                     }
-                    .frame(height: 29).contentShape(Rectangle())
+                    .frame(height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Spacer()
                 IconButton(symbol: "ellipsis", help: L("Действия с группой «\(group)»", "Actions for “\(group)”"),
-                           width: 30, height: 26) { st.go(.group(group)) }
+                           width: 24, height: 20) { st.go(.group(group)) }
             }
-            .frame(height: 31)
-            .padding(.leading, 8).padding(.trailing, 3).padding(.bottom, 2)
+            .padding(.leading, 8).padding(.trailing, 2)
             if open {
                 ForEach(items) { s in ServerRow(s: s) { st.go(.detail(s.id)) } }
             }
         }
-        .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, open ? 9 : 7)
-        .overlay(alignment: .top) { Rule().padding(.horizontal, 21) }
+        .padding(.horizontal, 6).padding(.top, 7).padding(.bottom, open ? 6 : 5)
+        .overlay(alignment: .top) { Rule().padding(.horizontal, M.inset) }
     }
 }
 
@@ -1059,13 +1091,13 @@ struct DetailPage: View {
 
     func fact(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label).foregroundColor(P.second)
+            Text(label).foregroundColor(P.muted)
             Spacer(minLength: 10)
             Text(value).foregroundColor(P.text).multilineTextAlignment(.trailing).textSelection(.enabled)
-                .frame(maxWidth: 270, alignment: .trailing)
+                .frame(maxWidth: 220, alignment: .trailing)
         }
-        .font(.system(size: 13))
-        .padding(.vertical, 7)
+        .font(T.small)
+        .padding(.vertical, 4)
     }
 
     func content(_ s: Server) -> some View {
@@ -1074,30 +1106,30 @@ struct DetailPage: View {
         return VStack(spacing: 0) {
             SubHeader(title: s.title) { PortBadge(s: s) }
             FitScroll(maxHeight: st.maxHeight) {
-                VStack(alignment: .leading, spacing: 0) {
+                PageBody {
                     VStack(spacing: 0) {
-                        HStack(spacing: 9) {
-                            Text(address).font(.system(size: 13, design: .monospaced)).lineLimit(1).textSelection(.enabled)
+                        HStack(spacing: 6) {
+                            Text(address).font(T.mono).lineLimit(1).textSelection(.enabled)
                             Spacer()
-                            IconButton(symbol: "doc.on.doc", help: L("Скопировать адрес", "Copy address"), width: 29, height: 29) { st.copy(address) }
+                            IconButton(symbol: "doc.on.doc", help: L("Скопировать адрес", "Copy address"), width: 24, height: 24) { st.copy(address) }
                         }
-                        .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.13)))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(P.line))
-                        .padding(.top, 4).padding(.bottom, 10)
+                        .padding(.leading, 10).padding(.trailing, 3).padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.14)))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(P.line))
+                        .padding(.bottom, 6)
 
                         fact(L("Доступ", "Access"), s.kindTitle + (s.exposed ? " · " + (st.lan ?? "*") + ":\(s.port)" : ""))
                         fact(L("Запущен", "Started by"), s.launchedBy)
                         if let t = s.tunnel { fact(L("Туннель", "Tunnel"), t) }
                         if let i = s.image { fact(L("Образ", "Image"), i) }
                         if let c = s.cwd { fact(L("Папка", "Folder"), tilde(c)) }
-                        fact(L("Процесс", "Process"), s.service + "  ·  PID \(s.pid)")
-                        fact(L("Ресурсы", "Resources"), fmtMem(s.memKB) + "  ·  CPU \(cpu) %")
+                        fact(L("Процесс", "Process"), s.service + " · PID \(s.pid)")
+                        fact(L("Ресурсы", "Resources"), fmtMem(s.memKB) + " · CPU \(cpu) %")
                         fact(L("Время работы", "Uptime"), fmtUptime(s.etime))
                     }
-                    .padding(.horizontal, 10).padding(.top, 3).padding(.bottom, 5)
+                    .padding(.horizontal, 8).padding(.top, 2)
 
-                    Rule().padding(.horizontal, 10).padding(.vertical, 9)
+                    PageRule()
 
                     if s.http {
                         ActionRow(symbol: "arrow.up.forward.square", title: L("Открыть в браузере", "Open in Browser")) { st.open("http://localhost:\(s.port)") }
@@ -1112,13 +1144,12 @@ struct DetailPage: View {
                     ActionRow(symbol: "terminal", title: L("Скопировать команду", "Copy Command")) { st.copy(s.args) }
                     ActionRow(symbol: "eye.slash", title: L("Скрыть сервер", "Hide Server")) { st.hide([s]) }
                     if s.canStop {
-                        Rule().padding(.horizontal, 10).padding(.vertical, 9)
+                        PageRule()
                         ActionRow(symbol: "stop", title: s.container != nil ? L("Остановить контейнер", "Stop Container")
                                   : st.optionDown ? L("Завершить принудительно", "Force Quit") : L("Остановить сервер", "Stop Server"),
                                   danger: true) { st.askStop([s]) }
                     }
                 }
-                .padding(.horizontal, 11).padding(.vertical, 12)
             }
         }
     }
@@ -1131,14 +1162,14 @@ struct GroupPage: View {
         let items = st.visible.filter { $0.group == group }
         let stoppable = items.filter(\.canStop)
         VStack(spacing: 0) {
-            SubHeader(title: group) { GroupLogo(path: items.first?.groupAppPath, group: group).padding(.trailing, 5) }
+            SubHeader(title: group) { GroupLogo(path: items.first?.groupAppPath, group: group, size: 18).padding(.trailing, 4) }
             if items.isEmpty {
                 EmptyState(symbol: "checkmark.circle", title: L("В группе больше нет серверов", "No servers left in this group"))
             } else {
                 FitScroll(maxHeight: st.maxHeight) {
-                    VStack(spacing: 0) {
+                    PageBody {
                         ForEach(items) { s in ServerRow(s: s) { st.go(.detail(s.id)) } }
-                        Rule().padding(.horizontal, 10).padding(.vertical, 9)
+                        PageRule()
                         ActionRow(symbol: "eye.slash", title: L("Скрыть группу", "Hide Group")) { st.hide(items) }
                         if !stoppable.isEmpty {
                             ActionRow(symbol: "stop", title: L("Остановить все", "Stop All") + " (\(stoppable.count))", danger: true) {
@@ -1146,7 +1177,6 @@ struct GroupPage: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 11).padding(.vertical, 12)
                 }
             }
         }
@@ -1158,7 +1188,7 @@ struct SettingsPage: View {
     var body: some View {
         VStack(spacing: 0) {
             SubHeader(title: L("Настройки", "Settings"))
-            VStack(alignment: .leading, spacing: 0) {
+            PageBody {
                 ActionRow(symbol: "power", title: L("Запускать при входе", "Launch at Login"), action: { st.toggleLogin() }) {
                     Switch(on: st.launchAtLogin)
                 }
@@ -1166,24 +1196,23 @@ struct SettingsPage: View {
                     Switch(on: st.showAll)
                 }
                 ActionRow(symbol: "eye.slash", title: L("Скрытые серверы", "Hidden Servers"), action: { st.go(.hidden) }) {
-                    CountBadge(n: st.hidden.count)
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundColor(Color(hex: 0x8F96A9))
+                    if !st.hidden.isEmpty { CountBadge(n: st.hidden.count) }
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundColor(Color(hex: 0x8F96A9))
                 }
-                Rule().padding(.horizontal, 10).padding(.vertical, 9)
+                PageRule()
                 Text(L("Цвета портов", "Port colors"))
-                    .font(.system(size: 13, weight: .semibold)).foregroundColor(P.muted)
-                    .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 8)
+                    .font(T.section).foregroundColor(P.muted)
+                    .padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 4)
                 ForEach([(P.green, L("Только этот Mac", "This Mac only")),
                          (P.orange, L("Доступен из сети", "Reachable from network")),
                          (P.blue, L("Docker-контейнер", "Docker container"))], id: \.1) { item in
-                    HStack(spacing: 12) {
-                        Circle().fill(item.0).frame(width: 8, height: 8).padding(.leading, 4)
-                        Text(item.1).font(.system(size: 14)).foregroundColor(Color(hex: 0xDFE3ED))
+                    HStack(spacing: 10) {
+                        Circle().fill(item.0).frame(width: 7, height: 7).padding(.horizontal, 4.5)
+                        Text(item.1).font(T.small).foregroundColor(Color(hex: 0xDFE3ED))
                     }
-                    .padding(.horizontal, 10).frame(height: 35)
+                    .padding(.horizontal, 8).frame(height: 24)
                 }
             }
-            .padding(.horizontal, 11).padding(.vertical, 12)
         }
     }
 }
@@ -1197,17 +1226,16 @@ struct HiddenPage: View {
                 EmptyState(symbol: "eye", title: L("Нет скрытых серверов", "No hidden servers"))
             } else {
                 FitScroll(maxHeight: st.maxHeight) {
-                    VStack(spacing: 0) {
+                    PageBody {
                         ForEach(st.hiddenServers) { s in ServerRow(s: s, restore: true) { st.unhide([s.hideKey]) } }
                         ForEach(st.hiddenIdle, id: \.self) { key in
                             ActionRow(symbol: "moon.zzz", title: hideKeyTitle(key), action: { st.unhide([key]) }) {
-                                Text(L("не запущен · Показать", "not running · Show")).font(.system(size: 13)).foregroundColor(P.second)
+                                Text(L("не запущен · Показать", "not running · Show")).font(T.caption).foregroundColor(P.second)
                             }
                         }
-                        Rule().padding(.horizontal, 10).padding(.vertical, 9)
+                        PageRule()
                         ActionRow(symbol: "eye", title: L("Показать все", "Show All")) { st.unhide(Array(st.hidden)) }
                     }
-                    .padding(.horizontal, 11).padding(.vertical, 12)
                 }
             }
         }
@@ -1217,9 +1245,9 @@ struct HiddenPage: View {
 struct ConfirmPage: View {
     @EnvironmentObject var st: Store
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(st.pending?.title ?? "").font(.system(size: 18, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-            Text(st.pending?.message ?? "").font(.system(size: 14)).foregroundColor(P.second).lineSpacing(3)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(st.pending?.title ?? "").font(T.title).fixedSize(horizontal: false, vertical: true)
+            Text(st.pending?.message ?? "").font(T.small).foregroundColor(P.second).lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Spacer()
@@ -1230,9 +1258,9 @@ struct ConfirmPage: View {
                     .buttonStyle(PillStyle(danger: true))
                     .keyboardShortcut(.defaultAction)
             }
-            .padding(.top, 14)
+            .padding(.top, 10)
         }
-        .padding(24)
+        .padding(M.inset + 2)
     }
 }
 
@@ -1240,12 +1268,12 @@ struct PillStyle: ButtonStyle {
     var danger = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 12, weight: .medium))
             .foregroundColor(danger ? Color(hex: 0xFF9797) : .white)
-            .padding(.horizontal, 13).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(danger ? Color(hex: 0xFF6767).opacity(configuration.isPressed ? 0.32 : 0.15)
-                             : Color.white.opacity(configuration.isPressed ? 0.14 : 0.08)))
+            .padding(.horizontal, 11).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(danger ? Color(hex: 0xFF6767).opacity(configuration.isPressed ? 0.32 : 0.16)
+                             : Color.white.opacity(configuration.isPressed ? 0.14 : 0.09)))
     }
 }
 
@@ -1253,19 +1281,19 @@ struct ToastView: View {
     @EnvironmentObject var st: Store
     let toast: Toast
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundColor(P.green)
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark").font(.system(size: 10.5, weight: .bold)).foregroundColor(P.green)
             Text(toast.text).lineLimit(2)
             if let label = toast.actionLabel, let action = toast.action {
                 Button(label) { st.toast = nil; action() }
-                    .buttonStyle(.plain).foregroundColor(P.green).font(.system(size: 13, weight: .medium))
+                    .buttonStyle(.plain).foregroundColor(P.green).font(.system(size: 12, weight: .medium))
             }
         }
-        .font(.system(size: 13))
-        .padding(.horizontal, 15).padding(.vertical, 11)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0x2C3140)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.15)))
-        .shadow(color: .black.opacity(0.35), radius: 13, y: 6)
+        .font(T.small)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(hex: 0x2C3140)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.15)))
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
     }
 }
 
@@ -1275,13 +1303,13 @@ struct RootView: View {
         ZStack(alignment: .bottom) {
             page.transition(.opacity)
             if let t = st.toast {
-                ToastView(toast: t).padding(.bottom, 62).transition(.opacity.combined(with: .move(edge: .bottom)))
+                ToastView(toast: t).padding(.bottom, 44).transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
         .frame(width: P.width)
         .background(P.background)
         .foregroundColor(P.text)
-        .font(.system(size: 14))
+        .font(T.body)
         .environment(\.colorScheme, .dark)
     }
 

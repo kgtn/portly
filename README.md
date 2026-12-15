@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" width="424" alt="Portly panel: dev servers grouped by the app that started them">
+  <img src="docs/screenshot.png" width="340" alt="Portly panel: dev servers grouped by the app that started them">
 </p>
 
 ---
