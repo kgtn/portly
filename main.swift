@@ -6,6 +6,19 @@
 import AppKit
 import Darwin
 
+// MARK: - Язык интерфейса
+
+/// Русский, если он первый среди языков системы, иначе английский.
+/// Переопределить: `defaults write local.portly lang en` (или ru), для --dump — PORTLY_LANG=en.
+let isRU: Bool = {
+    if let forced = ProcessInfo.processInfo.environment["PORTLY_LANG"] ?? UserDefaults.standard.string(forKey: "lang") {
+        return forced.hasPrefix("ru")
+    }
+    return (Locale.preferredLanguages.first ?? "en").hasPrefix("ru")
+}()
+
+func L(_ ru: String, _ en: String) -> String { isRU ? ru : en }
+
 // MARK: - Модель
 
 struct Proc {
@@ -50,8 +63,8 @@ struct Server {
 
 /// Человеческое имя скрытого элемента по его ключу.
 func hideKeyTitle(_ key: String) -> String {
-    if key.hasPrefix("container:") { return "Контейнер " + key.dropFirst(10) }
-    if key.hasPrefix("job:") { return "Автозапуск " + key.dropFirst(4) }
+    if key.hasPrefix("container:") { return L("Контейнер ", "Container ") + key.dropFirst(10) }
+    if key.hasPrefix("job:") { return L("Автозапуск ", "Autostart ") + key.dropFirst(4) }
     let s = key.hasPrefix("cmd:") ? String(key.dropFirst(4)) : key
     guard let at = s.lastIndex(of: "@") else { return s }
     return "\(s[s.index(after: at)...])  \(s[..<at])"
@@ -322,10 +335,10 @@ func collect() -> [Server] {
         let root = anc.last ?? p
         let job = root.ppid == 1 ? jobLabel(root.pid) : nil   // GUI-приложения (application.*) отфильтрованы
         let group: String
-        if job != nil { group = "Автозапуск" }
+        if job != nil { group = L("Автозапуск", "Autostart") }
         else if let a = launcher { group = a.name }
         else if let top = anc.last { group = baseName(exe(top.pid).isEmpty ? top.args : exe(top.pid)) }
-        else { group = "Фоновые (launchd)" }
+        else { group = L("Фоновые (launchd)", "Background (launchd)") }
 
         // ssh -L: показываем, куда ведёт туннель
         var tunnel: String?
@@ -358,7 +371,7 @@ func collect() -> [Server] {
         let cont = docker[l.port]
         return Server(
             pid: l.pid, port: l.port, addrs: addrs, exposed: exposed,
-            name: cont.map { $0.name } ?? (tunnel != nil ? "ssh-туннель" : shortName(p, exe: myExe)),
+            name: cont.map { $0.name } ?? (tunnel != nil ? L("ssh-туннель", "ssh tunnel") : shortName(p, exe: myExe)),
             args: p.args, cwd: cwdOf(l.pid), group: group, groupAppPath: job == nil ? launcher?.path : nil,
             agent: agent, chain: [baseName(myExe.isEmpty ? p.args : myExe)] + anc.map { baseName(exe($0.pid).isEmpty ? $0.args : exe($0.pid)) },
             memKB: subtreeKB(l.pid), cpu: p.cpu, etime: p.etime,
@@ -409,9 +422,9 @@ func fmtUptime(_ e: String) -> String {
     if let d = e.firstIndex(of: "-") { days = Int(e[..<d]) ?? 0; rest = e[e.index(after: d)...] }
     let parts = rest.split(separator: ":").compactMap { Int($0) }
     let (h, m) = parts.count == 3 ? (parts[0], parts[1]) : (0, parts.first ?? 0)
-    if days > 0 { return "\(days)д \(h)ч" }
-    if h > 0 { return "\(h)ч \(m)м" }
-    return "\(m)м"
+    if days > 0 { return L("\(days)д \(h)ч", "\(days)d \(h)h") }
+    if h > 0 { return L("\(h)ч \(m)м", "\(h)h \(m)m") }
+    return L("\(m)м", "\(m)m")
 }
 
 func tilde(_ p: String) -> String {
@@ -425,12 +438,12 @@ if CommandLine.arguments.contains("--dump") {
     let all = CommandLine.arguments.contains("--all")
     let hiddenKeys = Set(UserDefaults.standard.stringArray(forKey: "hidden") ?? [])
     for s in collect() where all || !s.noise {
-        let who = [s.group, s.job ?? s.agent, s.orphan ? "(осиротел)" : nil].compactMap { $0 }.joined(separator: " → ")
+        let who = [s.group, s.job ?? s.agent, s.orphan ? L("(осиротел)", "(orphaned)") : nil].compactMap { $0 }.joined(separator: " → ")
         func pad(_ x: String, _ n: Int) -> String { x.count >= n ? x + " " : x + String(repeating: " ", count: n - x.count) }
         print(pad(":\(s.port)", 7) + pad(s.name, 30) + pad(who, 26) + pad(s.addrs.joined(separator: ","), 12)
               + pad("pid \(s.pid)", 10) + pad(fmtMem(s.memKB), 8) + pad("up " + fmtUptime(s.etime), 12)
-              + tilde(s.cwd ?? "-") + (s.http ? "  [http]" : "") + (s.tunnel.map { "  [туннель \($0)]" } ?? "")
-              + (s.noise ? "  [служебный]" : "") + (hiddenKeys.contains(s.hideKey) ? "  [скрыт]" : ""))
+              + tilde(s.cwd ?? "-") + (s.http ? "  [http]" : "") + (s.tunnel.map { L("  [туннель ", "  [tunnel ") + $0 + "]" } ?? "")
+              + (s.noise ? L("  [служебный]", "  [service]") : "") + (hiddenKeys.contains(s.hideKey) ? L("  [скрыт]", "  [hidden]") : ""))
     }
     exit(0)
 }
@@ -484,6 +497,7 @@ final class HeaderView: NSView {
 }
 
 func plural(_ n: Int) -> String {
+    if !isRU { return n == 1 ? "1 server" : "\(n) servers" }
     let m10 = n % 10, m100 = n % 100
     if m10 == 1 && m100 != 11 { return "\(n) сервер" }
     if (2...4).contains(m10) && !(12...14).contains(m100) { return "\(n) сервера" }
@@ -532,7 +546,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.item.button?.attributedTitle = NSAttributedString(
                     string: v.isEmpty ? "" : " \(v.count)",
                     attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)])
-                self.item.button?.toolTip = v.isEmpty ? "Portly: серверов нет"
+                self.item.button?.toolTip = v.isEmpty ? L("Portly: серверов нет", "Portly: no servers")
                     : "Portly: \(plural(v.count)) · \(fmtMem(v.reduce(0) { $0 + $1.memKB }))"
             }
         }
@@ -549,7 +563,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ip = lanIP()
 
         if v.isEmpty {
-            menu.addItem(headerItem(HeaderView(icon: nil, title: "Всё тихо", detail: "серверов нет", prominent: true)))
+            menu.addItem(headerItem(HeaderView(icon: nil, title: L("Всё тихо", "All quiet"), detail: L("серверов нет", "no servers"), prominent: true)))
         } else {
             menu.addItem(headerItem(HeaderView(icon: nil, title: plural(v.count),
                                                detail: fmtMem(v.reduce(0) { $0 + $1.memKB }), prominent: true)))
@@ -570,38 +584,39 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        let settings = NSMenuItem(title: "Настройки", action: nil, keyEquivalent: "")
+        let settings = NSMenuItem(title: L("Настройки", "Settings"), action: nil, keyEquivalent: "")
         let sm = NSMenu()
-        let all = NSMenuItem(title: "Показывать служебные порты", action: #selector(toggleAll), keyEquivalent: "")
+        let all = NSMenuItem(title: L("Показывать служебные порты", "Show Service Ports"), action: #selector(toggleAll), keyEquivalent: "")
         all.state = showAll ? .on : .off
         all.target = self
         sm.addItem(all)
-        let login = NSMenuItem(title: "Запускать при входе", action: #selector(toggleLogin), keyEquivalent: "")
+        let login = NSMenuItem(title: L("Запускать при входе", "Launch at Login"), action: #selector(toggleLogin), keyEquivalent: "")
         login.state = FileManager.default.fileExists(atPath: agentPlist) ? .on : .off
         login.target = self
         sm.addItem(login)
         if !hidden.isEmpty {
-            let h = NSMenuItem(title: "Скрытые (\(hidden.count))", action: nil, keyEquivalent: "")
+            let h = NSMenuItem(title: L("Скрытые", "Hidden") + " (\(hidden.count))", action: nil, keyEquivalent: "")
             let hm = NSMenu()
             for key in hidden.sorted() {
                 let i = NSMenuItem(title: hideKeyTitle(key), action: #selector(unhide(_:)), keyEquivalent: "")
-                i.target = self; i.representedObject = key; i.toolTip = "Нажмите, чтобы снова показывать"
+                i.target = self; i.representedObject = key; i.toolTip = L("Нажмите, чтобы снова показывать", "Click to show again")
                 hm.addItem(i)
             }
             hm.addItem(.separator())
-            let all = NSMenuItem(title: "Показать все", action: #selector(unhideAll), keyEquivalent: "")
+            let all = NSMenuItem(title: L("Показать все", "Show All"), action: #selector(unhideAll), keyEquivalent: "")
             all.target = self
             hm.addItem(all)
             h.submenu = hm
             sm.addItem(h)
         }
         sm.addItem(.separator())
-        for (c, t) in [(NSColor.systemGreen, "только этот Mac"), (.systemOrange, "доступен из сети"), (.systemBlue, "Docker-контейнер")] {
+        for (c, t) in [(NSColor.systemGreen, L("только этот Mac", "this Mac only")), (.systemOrange, L("доступен из сети", "reachable from network")),
+                       (.systemBlue, L("Docker-контейнер", "Docker container"))] {
             let i = NSMenuItem(title: t, action: nil, keyEquivalent: ""); i.image = dot(c); i.isEnabled = false; sm.addItem(i)
         }
         settings.submenu = sm
         menu.addItem(settings)
-        menu.addItem(NSMenuItem(title: "Выйти из Portly", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: L("Выйти из Portly", "Quit Portly"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         refresh()
     }
 
@@ -643,42 +658,43 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // детали
-        let who = s.job.map { "Автозапуск: " + $0 }
-            ?? [s.agent, s.group].compactMap { $0 }.joined(separator: " в ") + (s.orphan ? " · осиротел" : "")
-        info(truncate(who, 48), tip: "Цепочка: " + s.chain.prefix(8).joined(separator: " ← "))
-        if let t = s.tunnel { info(truncate("Туннель: " + t, 48), tip: t) }
+        let who = s.job.map { L("Автозапуск: ", "Autostart: ") + $0 }
+            ?? [s.agent, s.group].compactMap { $0 }.joined(separator: L(" в ", " in ")) + (s.orphan ? L(" · осиротел", " · orphaned") : "")
+        info(truncate(who, 48), tip: L("Цепочка: ", "Chain: ") + s.chain.prefix(8).joined(separator: " ← "))
+        if let t = s.tunnel { info(truncate(L("Туннель: ", "Tunnel: ") + t, 48), tip: t) }
         if let c = s.container { info(c) }
         if let c = s.cwd { info(truncate(tilde(c), 44), tip: c) }
         info(["PID \(s.pid)", fmtUptime(s.etime), s.cpu >= 1 ? String(format: "CPU %.0f%%", s.cpu) : nil]
                 .compactMap { $0 }.joined(separator: " · "))
-        info(s.exposed ? "Доступен из сети: \(lan ?? "*"):\(s.port)" : "Только локально: " + s.addrs.joined(separator: ", "))
+        info(s.exposed ? L("Доступен из сети: ", "Reachable from network: ") + "\(lan ?? "*"):\(s.port)"
+                       : L("Только локально: ", "Local only: ") + s.addrs.joined(separator: ", "))
         sub.addItem(.separator())
 
         // действия
         // «Открыть» — только если порт реально отвечает по HTTP
         let local = s.http ? "http://localhost:\(s.port)" : "localhost:\(s.port)"
         if s.http {
-            action("Открыть в браузере", #selector(openURL(_:)), local)
-            if s.exposed, let ip = lan { action("Открыть по адресу в сети", #selector(openURL(_:)), "http://\(ip):\(s.port)") }
+            action(L("Открыть в браузере", "Open in Browser"), #selector(openURL(_:)), local)
+            if s.exposed, let ip = lan { action(L("Открыть по адресу в сети", "Open via Network Address"), #selector(openURL(_:)), "http://\(ip):\(s.port)") }
         }
-        action("Скопировать адрес", #selector(copy(_:)), local)
-        if let c = s.cwd { action("Показать в Finder", #selector(reveal(_:)), c) }
-        action("Скопировать команду", #selector(copy(_:)), s.args)
-        action("Скрыть", #selector(hide(_:)), s.hideKey)
+        action(L("Скопировать адрес", "Copy Address"), #selector(copy(_:)), local)
+        if let c = s.cwd { action(L("Показать в Finder", "Show in Finder"), #selector(reveal(_:)), c) }
+        action(L("Скопировать команду", "Copy Command"), #selector(copy(_:)), s.args)
+        action(L("Скрыть", "Hide"), #selector(hide(_:)), s.hideKey)
         sub.addItem(.separator())
 
         if let c = s.container {
-            action("Остановить контейнер", #selector(stopContainer(_:)), String(c.prefix { $0 != " " }))
+            action(L("Остановить контейнер", "Stop Container"), #selector(stopContainer(_:)), String(c.prefix { $0 != " " }))
         } else if !s.isVirt {
-            action(s.job != nil ? "Остановить (автозапуск может поднять снова)" : "Остановить",
+            action(s.job != nil ? L("Остановить (автозапуск может поднять снова)", "Stop (autostart may restart it)") : L("Остановить", "Stop"),
                    #selector(term(_:)), NSNumber(value: s.pid))
             // зажмите ⌥ — пункт превратится в «Убить принудительно»
-            let force = action("Убить принудительно", #selector(kill9(_:)), NSNumber(value: s.pid))
+            let force = action(L("Убить принудительно", "Force Kill"), #selector(kill9(_:)), NSNumber(value: s.pid))
             force.isAlternate = true
             force.keyEquivalentModifierMask = [.option]
         }
         if groupSize > 1 {
-            action("Остановить все из «\(s.group)» (\(groupSize))", #selector(stopGroup(_:)), s.group)
+            action(L("Остановить все из «\(s.group)» (\(groupSize))", "Stop All in “\(s.group)” (\(groupSize))"), #selector(stopGroup(_:)), s.group)
         }
         mi.submenu = sub
         return mi
@@ -705,11 +721,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let g = i.representedObject as? String else { return }
         let targets = visible.filter { $0.group == g }
         let alert = NSAlert()
-        alert.messageText = "Остановить \(plural(targets.count)) из «\(g)»?"
+        alert.messageText = L("Остановить \(plural(targets.count)) из «\(g)»?", "Stop \(plural(targets.count)) in “\(g)”?")
         alert.informativeText = targets.map { "\($0.port)  \($0.container.map { String($0.prefix { $0 != " " }) } ?? $0.name)" }
             .joined(separator: "\n")
-        alert.addButton(withTitle: "Остановить")
-        alert.addButton(withTitle: "Отмена")
+        alert.addButton(withTitle: L("Остановить", "Stop"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let d = dockerBinary()

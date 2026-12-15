@@ -36,7 +36,7 @@ Portly sits in the menu bar with a counter of running servers. Click it to see w
 - **Hide what you don't care about**: hidden servers disappear from the menu and the counter, and stay hidden across restarts.
 - **Lightweight**: a single Swift file, no dependencies, about 20 MB of RAM and near-zero CPU when idle. The menu is only built when you open it.
 
-> **Note:** the interface is currently in Russian.
+- **English and Russian**: the interface follows your system language. To force one, run `defaults write local.portly lang en` (or `ru`) and restart Portly.
 
 ## Install
 
