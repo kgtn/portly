@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="1.2.0"
+VERSION="1.3.0"
 MODE="${1:-}"
 
 APP="build/Portly.app"
@@ -29,12 +29,12 @@ cp AppIcon.icns "$APP/Contents/Resources/"
 
 if [[ "$MODE" == "release" ]]; then
   for arch in arm64 x86_64; do
-    swiftc -O -target "$arch-apple-macos12.0" -o "build/Portly-$arch" main.swift -framework AppKit
+    swiftc -O -target "$arch-apple-macos13.0" -o "build/Portly-$arch" main.swift -framework AppKit
   done
   lipo -create build/Portly-arm64 build/Portly-x86_64 -output "$APP/Contents/MacOS/Portly"
   rm build/Portly-arm64 build/Portly-x86_64
 else
-  swiftc -O -o "$APP/Contents/MacOS/Portly" main.swift -framework AppKit
+  swiftc -O -target "$(uname -m)-apple-macos13.0" -o "$APP/Contents/MacOS/Portly" main.swift -framework AppKit
 fi
 
 cat > "$APP/Contents/Info.plist" <<EOF
@@ -49,7 +49,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
-  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
 </dict></plist>
 EOF

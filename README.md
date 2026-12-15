@@ -14,6 +14,10 @@
   <a href="README.ru.md">Русский</a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshot.png" width="424" alt="Portly panel: dev servers grouped by the app that started them">
+</p>
+
 ---
 
 AI coding agents in Cursor, VS Code, Claude Code, Codex and friends love to spin up `npm run dev`, `vite`, `uvicorn` or a Docker container in the background, and then forget about them. A week later your Mac is slow and you have no idea what is listening on `:3000`, `:5173` and `:8000`.
@@ -34,7 +38,7 @@ Portly sits in the menu bar with a counter of running servers. Click it to see w
 - **Useful details**: project folder, PID, memory including child processes, CPU and uptime.
 - **Actions**: open in browser (only offered when the port really speaks HTTP), open via LAN IP, copy the address or full command, reveal the folder in Finder, stop (hold <kbd>⌥</kbd> to force kill), or stop a whole group.
 - **Hide what you don't care about**: hidden servers disappear from the menu and the counter, and stay hidden across restarts.
-- **Lightweight**: a single Swift file, no dependencies, about 20 MB of RAM and near-zero CPU when idle. The menu is only built when you open it.
+- **Lightweight**: a single Swift file, no dependencies, about 30 MB of memory and near-zero CPU when idle. The panel's views only exist while it is open.
 
 - **English and Russian**: the interface follows your system language. To force one, run `defaults write local.portly lang en` (or `ru`) and restart Portly.
 
@@ -89,7 +93,11 @@ Portly only sees processes owned by your user and does not need any special perm
 
 ## Requirements
 
-macOS 12 Monterey or later.
+macOS 13 Ventura or later.
+
+## Screenshots without a screen
+
+`Portly --render out.png [list|detail|group|settings|hidden|empty]` draws the panel with demo data into a PNG. That's how the screenshot above was made, and it's handy for checking the layout after changes.
 
 ## Building a release
 

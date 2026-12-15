@@ -4,7 +4,9 @@
 // Сборка: ./build.sh install   |   Отладка: Portly --dump
 
 import AppKit
+import Combine
 import Darwin
+import SwiftUI
 
 // MARK: - Язык интерфейса
 
@@ -413,7 +415,9 @@ func lanIP() -> String? {
 // MARK: - Форматирование
 
 func fmtMem(_ kb: Int) -> String {
-    kb >= 1024 * 1024 ? String(format: "%.1f GB", Double(kb) / 1048576) : "\(kb / 1024) MB"
+    kb >= 1024 * 1024
+        ? String(format: "%.1f ", Double(kb) / 1048576).replacingOccurrences(of: ".", with: isRU ? "," : ".") + L("ГБ", "GB")
+        : "\(max(1, kb / 1024)) " + L("МБ", "MB")
 }
 
 func fmtUptime(_ e: String) -> String {
@@ -422,9 +426,9 @@ func fmtUptime(_ e: String) -> String {
     if let d = e.firstIndex(of: "-") { days = Int(e[..<d]) ?? 0; rest = e[e.index(after: d)...] }
     let parts = rest.split(separator: ":").compactMap { Int($0) }
     let (h, m) = parts.count == 3 ? (parts[0], parts[1]) : (0, parts.first ?? 0)
-    if days > 0 { return L("\(days)д \(h)ч", "\(days)d \(h)h") }
-    if h > 0 { return L("\(h)ч \(m)м", "\(h)h \(m)m") }
-    return L("\(m)м", "\(m)m")
+    if days > 0 { return L("\(days) д \(h) ч", "\(days) d \(h) h") }
+    if h > 0 { return L("\(h) ч \(m) мин", "\(h) h \(m) min") }
+    return m == 0 ? L("< 1 мин", "< 1 min") : L("\(m) мин", "\(m) min")
 }
 
 func tilde(_ p: String) -> String {
@@ -448,54 +452,6 @@ if CommandLine.arguments.contains("--dump") {
     exit(0)
 }
 
-// MARK: - Оформление
-
-let menuWidth: CGFloat = 340
-
-/// Цветная точка-статус: зелёная — только локально, оранжевая — видно из сети, синяя — контейнер.
-func dot(_ color: NSColor) -> NSImage {
-    NSImage(size: NSSize(width: 8, height: 8), flipped: false) { r in
-        color.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: 0.5, dy: 0.5)).fill(); return true
-    }
-}
-
-func statusColor(_ s: Server) -> NSColor {
-    s.container != nil ? .systemBlue : (s.exposed ? .systemOrange : .systemGreen)
-}
-
-func truncate(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n - 1)) + "…" : s }
-
-/// Строка без подсветки: заголовок меню или группы (иконка · текст слева, приглушённый текст справа).
-final class HeaderView: NSView {
-    init(icon: NSImage?, title: String, detail: String, prominent: Bool) {
-        let h: CGFloat = prominent ? 30 : 24
-        super.init(frame: NSRect(x: 0, y: 0, width: menuWidth, height: h))
-        autoresizingMask = [.width]
-        var x: CGFloat = 14
-        if let icon {
-            let iv = NSImageView(frame: NSRect(x: x, y: (h - 16) / 2 - (prominent ? 0 : 1), width: 16, height: 16))
-            iv.image = icon
-            addSubview(iv)
-            x += 22
-        }
-        let l = NSTextField(labelWithString: title)
-        l.font = prominent ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: 11, weight: .semibold)
-        l.textColor = prominent ? .labelColor : .secondaryLabelColor
-        l.sizeToFit()
-        l.frame.origin = NSPoint(x: x, y: (h - l.frame.height) / 2 - (prominent ? 0 : 1))
-        addSubview(l)
-        let r = NSTextField(labelWithString: detail)
-        r.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        r.textColor = .tertiaryLabelColor
-        r.alignment = .right
-        r.sizeToFit()
-        r.frame.origin = NSPoint(x: menuWidth - r.frame.width - 14, y: (h - r.frame.height) / 2 - (prominent ? 0 : 1))
-        r.autoresizingMask = [.minXMargin]
-        addSubview(r)
-    }
-    required init?(coder: NSCoder) { nil }
-}
-
 func plural(_ n: Int) -> String {
     if !isRU { return n == 1 ? "1 server" : "\(n) servers" }
     let m10 = n % 10, m100 = n % 100
@@ -504,16 +460,853 @@ func plural(_ n: Int) -> String {
     return "\(n) серверов"
 }
 
+// MARK: - Внешний вид
+
+extension Color {
+    init(hex: UInt32, _ alpha: Double = 1) {
+        self.init(.sRGB, red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255, opacity: alpha)
+    }
+}
+
+/// Палитра панели (тёмная, как в макете).
+enum P {
+    static let text = Color(hex: 0xF6F7FC)
+    static let second = Color(hex: 0xB3B8C6)
+    static let muted = Color(hex: 0x9BA2B4)
+    static let soft = Color(hex: 0xC5CAD6)
+    static let line = Color.white.opacity(0.10)
+    static let green = Color(hex: 0x4BE5AA)
+    static let blue = Color(hex: 0x72B6FF)
+    static let orange = Color(hex: 0xFFBD66)
+    static let red = Color(hex: 0xFF8585)
+    static let background = LinearGradient(colors: [Color(hex: 0x232732), Color(hex: 0x191E2A)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let width: CGFloat = 424
+}
+
+let frameworks: [(String, String)] = [
+    ("vitepress", "VitePress"), ("vite", "Vite"), ("next", "Next.js"), ("nuxt", "Nuxt"), ("nuxi", "Nuxt"),
+    ("astro", "Astro"), ("remix", "Remix"), ("storybook", "Storybook"), ("webpack", "webpack"),
+    ("webpack-dev-server", "webpack"), ("parcel", "Parcel"), ("gatsby", "Gatsby"), ("docusaurus", "Docusaurus"),
+    ("uvicorn", "Uvicorn"), ("gunicorn", "Gunicorn"), ("hypercorn", "Hypercorn"), ("fastapi", "FastAPI"),
+    ("flask", "Flask"), ("manage.py", "Django"), ("streamlit", "Streamlit"), ("jupyter", "Jupyter"),
+    ("jupyter-lab", "Jupyter"), ("mkdocs", "MkDocs"), ("http.server", "http.server"), ("rails", "Rails"),
+    ("hugo", "Hugo"), ("jekyll", "Jekyll"), ("expo", "Expo"), ("wrangler", "Wrangler"), ("ollama", "Ollama"),
+]
+
+extension Server: Identifiable {
+    var id: String { "\(pid):\(port)" }
+    var containerName: String? { container.map { String($0.prefix { $0 != " " }) } }
+    var image: String? {
+        guard let c = container, let open = c.firstIndex(of: "(") else { return nil }
+        return String(c[c.index(after: open)...].dropLast())
+    }
+    /// Крупная строка: проект, контейнер или команда.
+    var title: String {
+        if let c = containerName { return c }
+        if tunnel != nil { return name }
+        if let c = cwd, c != NSHomeDirectory() { return (c as NSString).lastPathComponent }
+        return name
+    }
+    /// Мелкая строка: фреймворк, образ, адрес туннеля или команда.
+    var service: String {
+        if let i = image { return i }
+        if let t = tunnel { return t }
+        let toks = Set(args.lowercased().split(separator: " ").map { baseName(String($0)) })
+        if let f = frameworks.first(where: { toks.contains($0.0) }) { return f.1 }
+        let clean = name.split(separator: " ").filter { Int($0) == nil }.joined(separator: " ")
+        return clean.isEmpty ? name : clean
+    }
+    var tone: Color { container != nil ? P.blue : (exposed ? P.orange : P.green) }
+    var kindTitle: String {
+        container != nil ? L("Docker-контейнер", "Docker container")
+            : (exposed ? L("Доступен из сети", "Reachable from network") : L("Только этот Mac", "This Mac only"))
+    }
+    var canStop: Bool { container != nil || (!isVirt && !noise) }
+    var launchedBy: String {
+        if let j = job { return L("Автозапуск · ", "Autostart · ") + j }
+        let who = [agent, group].compactMap { $0 }.joined(separator: L(" в ", " in "))
+        return who + (orphan ? L(" · осиротел", " · orphaned") : "")
+    }
+}
+
+// MARK: - Состояние панели
+
+enum Page: Equatable { case list, settings, hidden, detail(String), group(String), confirm }
+
+struct Toast: Identifiable {
+    let id = UUID()
+    let text: String
+    var actionLabel: String?
+    var action: (() -> Void)?
+}
+
+struct Pending {
+    let title: String
+    let message: String
+    let label: String
+    let targets: [Server]
+    let force: Bool
+}
+
+final class Store: ObservableObject {
+    @Published var servers: [Server] = []
+    @Published var hidden = Set(UserDefaults.standard.stringArray(forKey: "hidden") ?? [])
+    @Published var showAll = UserDefaults.standard.bool(forKey: "showAll")
+    @Published var collapsed = Set(UserDefaults.standard.stringArray(forKey: "collapsed") ?? [])
+    @Published var page: Page = .list
+    @Published var toast: Toast?
+    @Published var optionDown = false
+    @Published var spin: Double = 0
+    var pending: Pending?
+    var history: [Page] = []
+    var lan: String?
+    var persist = true                       // в режиме --render ничего не сохраняем
+    var onRefresh: () -> Void = {}
+    let agentPlist = NSHomeDirectory() + "/Library/LaunchAgents/local.portly.plist"
+
+    var visible: [Server] { servers.filter { (showAll || !$0.noise) && !hidden.contains($0.hideKey) } }
+    var groups: [String] {
+        var seen = Set<String>()
+        return visible.compactMap { seen.insert($0.group).inserted ? $0.group : nil }
+    }
+    var hiddenServers: [Server] { servers.filter { hidden.contains($0.hideKey) } }
+    var hiddenIdle: [String] { hidden.filter { k in !servers.contains { $0.hideKey == k } }.sorted() }
+    var totalMem: Int { visible.reduce(0) { $0 + $1.memKB } }
+    var maxHeight: CGFloat { min(620, (NSScreen.main?.visibleFrame.height ?? 800) - 240) }
+    func server(_ id: String) -> Server? { servers.first { $0.id == id } }
+
+    // навигация
+    func go(_ p: Page) {
+        history.append(page)
+        withAnimation(.easeOut(duration: 0.14)) { page = p }
+    }
+    func goBack() { withAnimation(.easeOut(duration: 0.14)) { page = history.popLast() ?? .list } }
+    func home() {
+        history = []
+        withAnimation(.easeOut(duration: 0.14)) { page = .list }
+    }
+
+    // уведомления внизу панели
+    func notify(_ text: String, _ label: String? = nil, _ action: (() -> Void)? = nil) {
+        let t = Toast(text: text, actionLabel: label, action: action)
+        withAnimation(.easeOut(duration: 0.15)) { toast = t }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (action == nil ? 2.3 : 4.7)) { [weak self] in
+            if self?.toast?.id == t.id { withAnimation { self?.toast = nil } }
+        }
+    }
+
+    // действия
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        notify(L("Скопировано в буфер обмена", "Copied to clipboard"))
+    }
+    func open(_ url: String) { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }
+    func reveal(_ path: String) { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) }
+    func refreshTapped() {
+        withAnimation(.easeInOut(duration: 0.54)) { spin += 360 }
+        onRefresh()
+        notify(L("Список обновлён", "List refreshed"))
+    }
+    func save(_ key: String, _ value: Any) { if persist { UserDefaults.standard.set(value, forKey: key) } }
+    func toggleCollapse(_ g: String) {
+        withAnimation(.easeOut(duration: 0.15)) { if collapsed.contains(g) { collapsed.remove(g) } else { collapsed.insert(g) } }
+        save("collapsed", Array(collapsed))
+    }
+    func hide(_ items: [Server]) {
+        let keys = Set(items.map(\.hideKey)).subtracting(hidden)
+        hidden.formUnion(keys)
+        save("hidden", Array(hidden))
+        home()
+        notify(L("Скрыто", "Hidden") + " · \(items.count)", L("Отменить", "Undo")) { [weak self] in
+            guard let self else { return }
+            self.hidden.subtract(keys)
+            self.save("hidden", Array(self.hidden))
+        }
+    }
+    func unhide(_ keys: [String]) {
+        hidden.subtract(keys)
+        save("hidden", Array(hidden))
+        if hidden.isEmpty { goBack() }
+        notify(L("Возвращено в список", "Back in the list") + " · \(keys.count)")
+    }
+    func toggleAll() { showAll.toggle(); save("showAll", showAll) }
+    var launchAtLogin: Bool { FileManager.default.fileExists(atPath: agentPlist) }
+    func toggleLogin() {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: agentPlist) { try? fm.removeItem(atPath: agentPlist) } else {
+            let plist: [String: Any] = ["Label": "local.portly", "RunAtLoad": true,
+                                        "ProgramArguments": [Bundle.main.executablePath ?? CommandLine.arguments[0]]]
+            try? fm.createDirectory(atPath: (agentPlist as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            (plist as NSDictionary).write(toFile: agentPlist, atomically: true)
+        }
+        objectWillChange.send()
+    }
+    func askStop(_ items: [Server], group: String? = nil) {
+        let targets = items.filter(\.canStop)
+        guard let first = targets.first else { return }
+        let force = group == nil && optionDown && first.container == nil
+        let label = force ? L("Завершить принудительно", "Force quit") : L("Остановить", "Stop")
+        let title: String
+        var message: String
+        if let g = group {
+            title = L("Остановить все серверы «\(g)»?", "Stop all servers in “\(g)”?")
+            message = targets.map { "\($0.port)  \($0.title)" }.joined(separator: "\n")
+        } else {
+            title = label + L(" «\(first.title)»?", " “\(first.title)”?")
+            message = first.container != nil
+                ? L("Контейнер будет остановлен командой docker stop.", "The container will be stopped with docker stop.")
+                : force ? L("Процесс получит SIGKILL и завершится сразу, без сохранения данных.",
+                            "The process gets SIGKILL and quits immediately, without saving anything.")
+                : L("Процесс получит сигнал SIGTERM и сможет корректно завершиться.",
+                    "The process gets SIGTERM and can shut down cleanly.")
+            if first.job != nil {
+                message += L(" Он запущен автозапуском и может подняться снова.", " It was started by a LaunchAgent and may come back.")
+            }
+        }
+        pending = Pending(title: title, message: message, label: label, targets: targets, force: force)
+        go(.confirm)
+    }
+    func applyStop() {
+        guard let p = pending else { return }
+        let docker = dockerBinary()
+        DispatchQueue.global().async {
+            for s in p.targets {
+                if let c = s.containerName { if let d = docker { _ = run(d, ["stop", c], timeout: 20) } }
+                else { Darwin.kill(s.pid, p.force ? SIGKILL : SIGTERM) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.onRefresh() }
+        }
+        home()
+        notify(L("Остановлено", "Stopped") + " · \(p.targets.count)")
+    }
+}
+
+// MARK: - Элементы
+
+struct HoverStyle: ButtonStyle {
+    var radius: CGFloat = 8
+    var danger = false
+    func makeBody(configuration: Configuration) -> some View {
+        HoverBody(configuration: configuration, radius: radius, danger: danger)
+    }
+}
+
+struct HoverBody: View {
+    let configuration: ButtonStyle.Configuration
+    let radius: CGFloat
+    let danger: Bool
+    @State private var hover = false
+    var body: some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill))
+            .onHover { hover = $0 }
+    }
+    var fill: Color {
+        if configuration.isPressed { return Color.white.opacity(0.12) }
+        if hover { return danger ? P.red.opacity(0.08) : Color.white.opacity(0.06) }
+        return .clear
+    }
+}
+
+struct Rule: View {
+    var body: some View { Rectangle().fill(P.line).frame(height: 1) }
+}
+
+/// Значок Portly: точка и две пары волн.
+struct RadioWaves: Shape {
+    func path(in r: CGRect) -> Path {
+        let k = r.width / 24
+        let c = CGPoint(x: r.midX, y: r.midY)
+        var p = Path()
+        for radius: CGFloat in [6.65, 10.75] {
+            // каждая дуга — отдельный подпуть, иначе Path соединит их отрезком
+            for start in [135.0, -45.0] {
+                let a = CGFloat(start) * .pi / 180
+                p.move(to: CGPoint(x: c.x + radius * k * cos(a), y: c.y + radius * k * sin(a)))
+                p.addArc(center: c, radius: radius * k, startAngle: .degrees(start), endAngle: .degrees(start + 90), clockwise: false)
+            }
+        }
+        return p
+    }
+}
+
+struct Logo: View {
+    var size: CGFloat = 34
+    var color: Color = Color(hex: 0xF5F7FF)
+    var dot: Color = P.green
+    var body: some View {
+        ZStack {
+            RadioWaves().stroke(color, style: StrokeStyle(lineWidth: 1.65 * size / 24, lineCap: .round))
+            Circle().fill(dot).frame(width: 4.9 * size / 24, height: 4.9 * size / 24)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+struct IconButton: View {
+    let symbol: String
+    let help: String
+    var width: CGFloat = 33
+    var height: CGFloat = 33
+    var rotation: Double = 0
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
+                .rotationEffect(.degrees(rotation))
+                .frame(width: width, height: height)
+        }
+        .buttonStyle(HoverStyle())
+        .foregroundColor(P.soft)
+        .help(help)
+    }
+}
+
+struct CountBadge: View {
+    let n: Int
+    var body: some View {
+        Text("\(n)")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(Color(hex: 0xC6CBD7))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .frame(minWidth: 20)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08)))
+    }
+}
+
+struct PortBadge: View {
+    let s: Server
+    var body: some View {
+        HStack(spacing: 7) {
+            Circle().fill(s.tone).frame(width: 7, height: 7)
+            Text(verbatim: "\(s.port)").font(.system(size: 14, weight: .semibold, design: .monospaced))
+        }
+        .foregroundColor(s.tone)
+        .frame(width: 72, height: 28)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(s.tone.opacity(0.10)))
+        .help(s.kindTitle)
+    }
+}
+
+struct GroupLogo: View {
+    let path: String?
+    let group: String
+    var size: CGFloat = 23
+    var body: some View {
+        if let p = path {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: p)).resizable().frame(width: size, height: size)
+        } else {
+            Image(systemName: group == L("Автозапуск", "Autostart") ? "clock.arrow.circlepath" : "server.rack")
+                .font(.system(size: size * 0.5, weight: .medium))
+                .foregroundColor(P.soft)
+                .frame(width: size - 3, height: size - 3)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.09)))
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+struct ServerRow: View {
+    let s: Server
+    var restore = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                PortBadge(s: s)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(s.title).font(.system(size: 15, weight: .semibold)).kerning(-0.24).lineLimit(1)
+                    Text(s.service + "  ·  " + fmtUptime(s.etime))
+                        .font(.system(size: 12.5)).foregroundColor(P.muted).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text(restore ? L("Показать", "Show") : fmtMem(s.memKB))
+                    .font(.system(size: 13)).monospacedDigit().foregroundColor(P.second)
+                Image(systemName: restore ? "eye" : "chevron.right")
+                    .font(.system(size: restore ? 13 : 11, weight: .semibold))
+                    .foregroundColor(Color(hex: 0x8F96A9))
+            }
+            .padding(.leading, 11).padding(.trailing, 10)
+            .frame(height: 57)
+        }
+        .buttonStyle(HoverStyle(radius: 11))
+        .help(restore ? L("Вернуть в список", "Show in the list again") : s.kindTitle + " · " + s.title)
+    }
+}
+
+/// Строка-действие: иконка, текст и, при необходимости, что-то справа.
+struct ActionRow<Trailing: View>: View {
+    let symbol: String
+    let title: String
+    var danger = false
+    let action: () -> Void
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 11) {
+                Image(systemName: symbol).font(.system(size: 14)).frame(width: 18)
+                    .foregroundColor(danger ? P.red : Color(hex: 0xBEC6D8))
+                Text(title).kerning(-0.13).foregroundColor(danger ? P.red : P.text)
+                Spacer(minLength: 8)
+                trailing
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .frame(minHeight: 41)
+        }
+        .buttonStyle(HoverStyle(danger: danger))
+    }
+}
+
+extension ActionRow where Trailing == EmptyView {
+    init(symbol: String, title: String, danger: Bool = false, action: @escaping () -> Void) {
+        self.init(symbol: symbol, title: title, danger: danger, action: action) { EmptyView() }
+    }
+}
+
+struct Switch: View {
+    let on: Bool
+    var body: some View {
+        Capsule().fill(on ? Color(hex: 0x2BC184) : Color(hex: 0x676E7F))
+            .frame(width: 33, height: 20)
+            .overlay(alignment: on ? .trailing : .leading) {
+                Circle().fill(.white).frame(width: 16, height: 16).padding(2).shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
+            }
+            .animation(.easeOut(duration: 0.16), value: on)
+    }
+}
+
+struct SubHeader<Trailing: View>: View {
+    @EnvironmentObject var st: Store
+    let title: String
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                IconButton(symbol: "chevron.left", help: L("Назад", "Back")) { st.goBack() }
+                Text(title).font(.system(size: 17, weight: .semibold)).kerning(-0.4).lineLimit(1)
+                Spacer(minLength: 4)
+                trailing
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 61)
+            Rule()
+        }
+    }
+}
+
+extension SubHeader where Trailing == EmptyView {
+    init(title: String) { self.init(title: title) { EmptyView() } }
+}
+
+struct EmptyState: View {
+    let symbol: String?
+    let title: String
+    var subtitle: String?
+    var body: some View {
+        VStack(spacing: 12) {
+            if let s = symbol {
+                Image(systemName: s).font(.system(size: 30)).foregroundColor(P.muted)
+            } else {
+                Logo(size: 35, color: P.muted, dot: P.muted)
+            }
+            Text(title).font(.system(size: 16, weight: .semibold))
+            if let sub = subtitle { Text(sub).font(.system(size: 13)).foregroundColor(P.second).multilineTextAlignment(.center) }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 48).padding(.horizontal, 15)
+    }
+}
+
+struct HeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Прокрутка, которая по высоте подстраивается под содержимое (но не выше maxHeight).
+struct FitScroll<Content: View>: View {
+    let maxHeight: CGFloat
+    @ViewBuilder var content: Content
+    @State private var height: CGFloat = 0
+    var body: some View {
+        ScrollView(showsIndicators: height > maxHeight) {
+            content.background(GeometryReader { g in Color.clear.preference(key: HeightKey.self, value: g.size.height) })
+        }
+        .frame(height: min(max(height, 1), maxHeight))
+        .onPreferenceChange(HeightKey.self) { height = $0 }
+    }
+}
+
+// MARK: - Экраны
+
+struct ListPage: View {
+    @EnvironmentObject var st: Store
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 5) {
+                HStack(spacing: 13) {
+                    Logo()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Portly").font(.system(size: 20, weight: .semibold)).kerning(-0.56)
+                        Text(plural(st.visible.count) + "  ·  " + fmtMem(st.totalMem))
+                            .font(.system(size: 13)).monospacedDigit().foregroundColor(P.second)
+                    }
+                }
+                Spacer()
+                IconButton(symbol: "arrow.clockwise", help: L("Обновить список", "Refresh"), rotation: st.spin) { st.refreshTapped() }
+                IconButton(symbol: "gearshape", help: L("Настройки", "Settings")) { st.go(.settings) }
+            }
+            .padding(.leading, 21).padding(.trailing, 17)
+            .frame(height: 80)
+
+            if st.visible.isEmpty {
+                Rule().padding(.horizontal, 21)
+                EmptyState(symbol: nil, title: L("Всё тихо", "All quiet"),
+                           subtitle: L("Нет запущенных серверов", "No servers are running"))
+            } else {
+                FitScroll(maxHeight: st.maxHeight) {
+                    VStack(spacing: 0) {
+                        ForEach(st.groups, id: \.self) { GroupSection(group: $0) }
+                    }
+                }
+            }
+
+            VStack(spacing: 0) {
+                Rule()
+                HStack(spacing: 8) {
+                    Button { st.go(.hidden) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "eye.slash").font(.system(size: 13))
+                            Text(L("Скрытые", "Hidden"))
+                            CountBadge(n: st.hidden.count)
+                        }
+                        .padding(.horizontal, 10).frame(height: 34)
+                    }
+                    .buttonStyle(HoverStyle())
+                    Spacer()
+                    Button { NSApp.terminate(nil) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "power").font(.system(size: 13))
+                            Text(L("Выйти", "Quit"))
+                            Text("⌘Q").foregroundColor(P.muted)
+                        }
+                        .padding(.horizontal, 10).frame(height: 34)
+                    }
+                    .buttonStyle(HoverStyle())
+                    .help(L("Выйти из Portly", "Quit Portly"))
+                }
+                .font(.system(size: 13))
+                .foregroundColor(Color(hex: 0xC4C9D6))
+                .padding(.horizontal, 11).padding(.vertical, 9)
+                .background(Color.black.opacity(0.055))
+            }
+        }
+    }
+}
+
+struct GroupSection: View {
+    @EnvironmentObject var st: Store
+    let group: String
+    var body: some View {
+        let items = st.visible.filter { $0.group == group }
+        let open = !st.collapsed.contains(group)
+        VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                Button { st.toggleCollapse(group) } label: {
+                    HStack(spacing: 7) {
+                        GroupLogo(path: items.first?.groupAppPath, group: group)
+                        Text(group).font(.system(size: 13, weight: .semibold)).kerning(-0.12)
+                            .foregroundColor(Color(hex: 0xCDCFD9)).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                            .foregroundColor(P.muted).rotationEffect(.degrees(open ? 0 : -90))
+                        if !open { CountBadge(n: items.count) }
+                    }
+                    .frame(height: 29).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                IconButton(symbol: "ellipsis", help: L("Действия с группой «\(group)»", "Actions for “\(group)”"),
+                           width: 30, height: 26) { st.go(.group(group)) }
+            }
+            .frame(height: 31)
+            .padding(.leading, 8).padding(.trailing, 3).padding(.bottom, 2)
+            if open {
+                ForEach(items) { s in ServerRow(s: s) { st.go(.detail(s.id)) } }
+            }
+        }
+        .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, open ? 9 : 7)
+        .overlay(alignment: .top) { Rule().padding(.horizontal, 21) }
+    }
+}
+
+struct DetailPage: View {
+    @EnvironmentObject var st: Store
+    let id: String
+    var body: some View {
+        if let s = st.server(id) {
+            content(s)
+        } else {
+            VStack(spacing: 0) {
+                SubHeader(title: "")
+                EmptyState(symbol: "checkmark.circle", title: L("Сервер больше не запущен", "This server is no longer running"))
+            }
+        }
+    }
+
+    func fact(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label).foregroundColor(P.second)
+            Spacer(minLength: 10)
+            Text(value).foregroundColor(P.text).multilineTextAlignment(.trailing).textSelection(.enabled)
+                .frame(maxWidth: 270, alignment: .trailing)
+        }
+        .font(.system(size: 13))
+        .padding(.vertical, 7)
+    }
+
+    func content(_ s: Server) -> some View {
+        let address = (s.http ? "http://" : "") + "localhost:\(s.port)"
+        let cpu = String(format: "%.1f", s.cpu).replacingOccurrences(of: ".", with: isRU ? "," : ".")
+        return VStack(spacing: 0) {
+            SubHeader(title: s.title) { PortBadge(s: s) }
+            FitScroll(maxHeight: st.maxHeight) {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 9) {
+                            Text(address).font(.system(size: 13, design: .monospaced)).lineLimit(1).textSelection(.enabled)
+                            Spacer()
+                            IconButton(symbol: "doc.on.doc", help: L("Скопировать адрес", "Copy address"), width: 29, height: 29) { st.copy(address) }
+                        }
+                        .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.13)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(P.line))
+                        .padding(.top, 4).padding(.bottom, 10)
+
+                        fact(L("Доступ", "Access"), s.kindTitle + (s.exposed ? " · " + (st.lan ?? "*") + ":\(s.port)" : ""))
+                        fact(L("Запущен", "Started by"), s.launchedBy)
+                        if let t = s.tunnel { fact(L("Туннель", "Tunnel"), t) }
+                        if let i = s.image { fact(L("Образ", "Image"), i) }
+                        if let c = s.cwd { fact(L("Папка", "Folder"), tilde(c)) }
+                        fact(L("Процесс", "Process"), s.service + "  ·  PID \(s.pid)")
+                        fact(L("Ресурсы", "Resources"), fmtMem(s.memKB) + "  ·  CPU \(cpu) %")
+                        fact(L("Время работы", "Uptime"), fmtUptime(s.etime))
+                    }
+                    .padding(.horizontal, 10).padding(.top, 3).padding(.bottom, 5)
+
+                    Rule().padding(.horizontal, 10).padding(.vertical, 9)
+
+                    if s.http {
+                        ActionRow(symbol: "arrow.up.forward.square", title: L("Открыть в браузере", "Open in Browser")) { st.open("http://localhost:\(s.port)") }
+                        if s.exposed, let ip = st.lan {
+                            ActionRow(symbol: "network", title: L("Открыть по адресу в сети", "Open via Network Address")) { st.open("http://\(ip):\(s.port)") }
+                        }
+                    }
+                    ActionRow(symbol: "doc.on.doc", title: L("Скопировать адрес", "Copy Address")) { st.copy(address) }
+                    if let c = s.cwd {
+                        ActionRow(symbol: "folder", title: L("Показать в Finder", "Show in Finder")) { st.reveal(c) }
+                    }
+                    ActionRow(symbol: "terminal", title: L("Скопировать команду", "Copy Command")) { st.copy(s.args) }
+                    ActionRow(symbol: "eye.slash", title: L("Скрыть сервер", "Hide Server")) { st.hide([s]) }
+                    if s.canStop {
+                        Rule().padding(.horizontal, 10).padding(.vertical, 9)
+                        ActionRow(symbol: "stop", title: s.container != nil ? L("Остановить контейнер", "Stop Container")
+                                  : st.optionDown ? L("Завершить принудительно", "Force Quit") : L("Остановить сервер", "Stop Server"),
+                                  danger: true) { st.askStop([s]) }
+                    }
+                }
+                .padding(.horizontal, 11).padding(.vertical, 12)
+            }
+        }
+    }
+}
+
+struct GroupPage: View {
+    @EnvironmentObject var st: Store
+    let group: String
+    var body: some View {
+        let items = st.visible.filter { $0.group == group }
+        let stoppable = items.filter(\.canStop)
+        VStack(spacing: 0) {
+            SubHeader(title: group) { GroupLogo(path: items.first?.groupAppPath, group: group).padding(.trailing, 5) }
+            if items.isEmpty {
+                EmptyState(symbol: "checkmark.circle", title: L("В группе больше нет серверов", "No servers left in this group"))
+            } else {
+                FitScroll(maxHeight: st.maxHeight) {
+                    VStack(spacing: 0) {
+                        ForEach(items) { s in ServerRow(s: s) { st.go(.detail(s.id)) } }
+                        Rule().padding(.horizontal, 10).padding(.vertical, 9)
+                        ActionRow(symbol: "eye.slash", title: L("Скрыть группу", "Hide Group")) { st.hide(items) }
+                        if !stoppable.isEmpty {
+                            ActionRow(symbol: "stop", title: L("Остановить все", "Stop All") + " (\(stoppable.count))", danger: true) {
+                                st.askStop(stoppable, group: group)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 11).padding(.vertical, 12)
+                }
+            }
+        }
+    }
+}
+
+struct SettingsPage: View {
+    @EnvironmentObject var st: Store
+    var body: some View {
+        VStack(spacing: 0) {
+            SubHeader(title: L("Настройки", "Settings"))
+            VStack(alignment: .leading, spacing: 0) {
+                ActionRow(symbol: "power", title: L("Запускать при входе", "Launch at Login"), action: { st.toggleLogin() }) {
+                    Switch(on: st.launchAtLogin)
+                }
+                ActionRow(symbol: "server.rack", title: L("Показывать служебные порты", "Show Service Ports"), action: { st.toggleAll() }) {
+                    Switch(on: st.showAll)
+                }
+                ActionRow(symbol: "eye.slash", title: L("Скрытые серверы", "Hidden Servers"), action: { st.go(.hidden) }) {
+                    CountBadge(n: st.hidden.count)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundColor(Color(hex: 0x8F96A9))
+                }
+                Rule().padding(.horizontal, 10).padding(.vertical, 9)
+                Text(L("Цвета портов", "Port colors"))
+                    .font(.system(size: 13, weight: .semibold)).foregroundColor(P.muted)
+                    .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 8)
+                ForEach([(P.green, L("Только этот Mac", "This Mac only")),
+                         (P.orange, L("Доступен из сети", "Reachable from network")),
+                         (P.blue, L("Docker-контейнер", "Docker container"))], id: \.1) { item in
+                    HStack(spacing: 12) {
+                        Circle().fill(item.0).frame(width: 8, height: 8).padding(.leading, 4)
+                        Text(item.1).font(.system(size: 14)).foregroundColor(Color(hex: 0xDFE3ED))
+                    }
+                    .padding(.horizontal, 10).frame(height: 35)
+                }
+            }
+            .padding(.horizontal, 11).padding(.vertical, 12)
+        }
+    }
+}
+
+struct HiddenPage: View {
+    @EnvironmentObject var st: Store
+    var body: some View {
+        VStack(spacing: 0) {
+            SubHeader(title: L("Скрытые серверы", "Hidden Servers"))
+            if st.hidden.isEmpty {
+                EmptyState(symbol: "eye", title: L("Нет скрытых серверов", "No hidden servers"))
+            } else {
+                FitScroll(maxHeight: st.maxHeight) {
+                    VStack(spacing: 0) {
+                        ForEach(st.hiddenServers) { s in ServerRow(s: s, restore: true) { st.unhide([s.hideKey]) } }
+                        ForEach(st.hiddenIdle, id: \.self) { key in
+                            ActionRow(symbol: "moon.zzz", title: hideKeyTitle(key), action: { st.unhide([key]) }) {
+                                Text(L("не запущен · Показать", "not running · Show")).font(.system(size: 13)).foregroundColor(P.second)
+                            }
+                        }
+                        Rule().padding(.horizontal, 10).padding(.vertical, 9)
+                        ActionRow(symbol: "eye", title: L("Показать все", "Show All")) { st.unhide(Array(st.hidden)) }
+                    }
+                    .padding(.horizontal, 11).padding(.vertical, 12)
+                }
+            }
+        }
+    }
+}
+
+struct ConfirmPage: View {
+    @EnvironmentObject var st: Store
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(st.pending?.title ?? "").font(.system(size: 18, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+            Text(st.pending?.message ?? "").font(.system(size: 14)).foregroundColor(P.second).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Spacer()
+                Button(L("Отмена", "Cancel")) { st.goBack() }
+                    .buttonStyle(PillStyle())
+                    .keyboardShortcut(.cancelAction)
+                Button(st.pending?.label ?? "") { st.applyStop() }
+                    .buttonStyle(PillStyle(danger: true))
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 14)
+        }
+        .padding(24)
+    }
+}
+
+struct PillStyle: ButtonStyle {
+    var danger = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundColor(danger ? Color(hex: 0xFF9797) : .white)
+            .padding(.horizontal, 13).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(danger ? Color(hex: 0xFF6767).opacity(configuration.isPressed ? 0.32 : 0.15)
+                             : Color.white.opacity(configuration.isPressed ? 0.14 : 0.08)))
+    }
+}
+
+struct ToastView: View {
+    @EnvironmentObject var st: Store
+    let toast: Toast
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundColor(P.green)
+            Text(toast.text).lineLimit(2)
+            if let label = toast.actionLabel, let action = toast.action {
+                Button(label) { st.toast = nil; action() }
+                    .buttonStyle(.plain).foregroundColor(P.green).font(.system(size: 13, weight: .medium))
+            }
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 15).padding(.vertical, 11)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0x2C3140)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.15)))
+        .shadow(color: .black.opacity(0.35), radius: 13, y: 6)
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject var st: Store
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            page.transition(.opacity)
+            if let t = st.toast {
+                ToastView(toast: t).padding(.bottom, 62).transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .frame(width: P.width)
+        .background(P.background)
+        .foregroundColor(P.text)
+        .font(.system(size: 14))
+        .environment(\.colorScheme, .dark)
+    }
+
+    @ViewBuilder var page: some View {
+        switch st.page {
+        case .list: ListPage()
+        case .settings: SettingsPage()
+        case .hidden: HiddenPage()
+        case .detail(let id): DetailPage(id: id)
+        case .group(let g): GroupPage(group: g)
+        case .confirm: ConfirmPage()
+        }
+    }
+}
+
 // MARK: - Приложение
 
-final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let menu = NSMenu()
+    let popover = NSPopover()
+    let store = Store()
     let queue = DispatchQueue(label: "portly.refresh")
-    var servers: [Server] = []
     var refreshing = false
-    var showAll = UserDefaults.standard.bool(forKey: "showAll")
-    let agentPlist = NSHomeDirectory() + "/Library/LaunchAgents/local.portly.plist"
+    var monitor: Any?
+    var bag: AnyCancellable?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
@@ -522,17 +1315,21 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         img?.isTemplate = true
         item.button?.image = img
         item.button?.imagePosition = .imageLeading
-        menu.delegate = self
-        menu.autoenablesItems = false
-        item.menu = menu
+        item.button?.target = self
+        item.button?.action = #selector(toggle)
+
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
+        popover.appearance = NSAppearance(named: .darkAqua)
+
+        store.onRefresh = { [weak self] in self?.refresh() }
+        bag = store.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.updateButton() } }
         refresh()
         let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.refresh() }
         t.tolerance = 1.5
         RunLoop.main.add(t, forMode: .common)
     }
-
-    var hidden = Set(UserDefaults.standard.stringArray(forKey: "hidden") ?? [])
-    var visible: [Server] { servers.filter { (showAll || !$0.noise) && !hidden.contains($0.hideKey) } }
 
     func refresh() {
         guard !refreshing else { return }
@@ -540,221 +1337,131 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         queue.async {
             let s = collect()
             DispatchQueue.main.async {
-                self.servers = s
                 self.refreshing = false
-                let v = self.visible
-                self.item.button?.attributedTitle = NSAttributedString(
-                    string: v.isEmpty ? "" : " \(v.count)",
-                    attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)])
-                self.item.button?.toolTip = v.isEmpty ? L("Portly: серверов нет", "Portly: no servers")
-                    : "Portly: \(plural(v.count)) · \(fmtMem(v.reduce(0) { $0 + $1.memKB }))"
+                self.store.servers = s
             }
         }
     }
 
-    func headerItem(_ view: NSView) -> NSMenuItem {
-        let i = NSMenuItem(); i.view = view; return i
+    func updateButton() {
+        let v = store.visible
+        item.button?.attributedTitle = NSAttributedString(
+            string: v.isEmpty ? "" : " \(v.count)",
+            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)])
+        item.button?.toolTip = v.isEmpty ? L("Portly: серверов нет", "Portly: no servers")
+            : "Portly: \(plural(v.count)) · \(fmtMem(store.totalMem))"
     }
 
-    // Меню строится только в момент открытия — в фоне память не тратится.
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let v = visible
-        let ip = lanIP()
-
-        if v.isEmpty {
-            menu.addItem(headerItem(HeaderView(icon: nil, title: L("Всё тихо", "All quiet"), detail: L("серверов нет", "no servers"), prominent: true)))
-        } else {
-            menu.addItem(headerItem(HeaderView(icon: nil, title: plural(v.count),
-                                               detail: fmtMem(v.reduce(0) { $0 + $1.memKB }), prominent: true)))
-        }
-
-        var lastGroup: String?
-        for s in v {
-            if s.group != lastGroup {
-                lastGroup = s.group
-                let members = v.filter { $0.group == s.group }
-                var icon: NSImage?
-                if let p = s.groupAppPath { icon = NSWorkspace.shared.icon(forFile: p); icon?.size = NSSize(width: 16, height: 16) }
-                menu.addItem(.separator())
-                menu.addItem(headerItem(HeaderView(icon: icon, title: s.group,
-                                                   detail: fmtMem(members.reduce(0) { $0 + $1.memKB }), prominent: false)))
-            }
-            menu.addItem(serverItem(s, lan: ip, groupSize: v.filter { $0.group == s.group }.count))
-        }
-
-        menu.addItem(.separator())
-        let settings = NSMenuItem(title: L("Настройки", "Settings"), action: nil, keyEquivalent: "")
-        let sm = NSMenu()
-        let all = NSMenuItem(title: L("Показывать служебные порты", "Show Service Ports"), action: #selector(toggleAll), keyEquivalent: "")
-        all.state = showAll ? .on : .off
-        all.target = self
-        sm.addItem(all)
-        let login = NSMenuItem(title: L("Запускать при входе", "Launch at Login"), action: #selector(toggleLogin), keyEquivalent: "")
-        login.state = FileManager.default.fileExists(atPath: agentPlist) ? .on : .off
-        login.target = self
-        sm.addItem(login)
-        if !hidden.isEmpty {
-            let h = NSMenuItem(title: L("Скрытые", "Hidden") + " (\(hidden.count))", action: nil, keyEquivalent: "")
-            let hm = NSMenu()
-            for key in hidden.sorted() {
-                let i = NSMenuItem(title: hideKeyTitle(key), action: #selector(unhide(_:)), keyEquivalent: "")
-                i.target = self; i.representedObject = key; i.toolTip = L("Нажмите, чтобы снова показывать", "Click to show again")
-                hm.addItem(i)
-            }
-            hm.addItem(.separator())
-            let all = NSMenuItem(title: L("Показать все", "Show All"), action: #selector(unhideAll), keyEquivalent: "")
-            all.target = self
-            hm.addItem(all)
-            h.submenu = hm
-            sm.addItem(h)
-        }
-        sm.addItem(.separator())
-        for (c, t) in [(NSColor.systemGreen, L("только этот Mac", "this Mac only")), (.systemOrange, L("доступен из сети", "reachable from network")),
-                       (.systemBlue, L("Docker-контейнер", "Docker container"))] {
-            let i = NSMenuItem(title: t, action: nil, keyEquivalent: ""); i.image = dot(c); i.isEnabled = false; sm.addItem(i)
-        }
-        settings.submenu = sm
-        menu.addItem(settings)
-        menu.addItem(NSMenuItem(title: L("Выйти из Portly", "Quit Portly"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        refresh()
-    }
-
-    func serverItem(_ s: Server, lan: String?, groupSize: Int) -> NSMenuItem {
-        let mi = NSMenuItem()
-        mi.image = dot(statusColor(s))
-
-        let para = NSMutableParagraphStyle()
-        para.tabStops = [NSTextTab(textAlignment: .right, location: menuWidth - 62)]
-        let t = NSMutableAttributedString()
-        t.append(NSAttributedString(string: "\(s.port)", attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)]))
-        let label = s.container.map { String($0.prefix { $0 != " " }) } ?? s.name
-        t.append(NSAttributedString(string: "   " + truncate(label, 22), attributes: [.font: NSFont.menuFont(ofSize: 13)]))
-        if let c = s.cwd, s.container == nil {
-            t.append(NSAttributedString(string: "  " + truncate((c as NSString).lastPathComponent, 16), attributes: [
-                .font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor]))
-        }
-        t.append(NSAttributedString(string: "\t" + fmtMem(s.memKB), attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.tertiaryLabelColor]))
-        t.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: t.length))
-        mi.attributedTitle = t
-
-        let sub = NSMenu()
-        sub.autoenablesItems = false
-        func info(_ text: String, tip: String? = nil) {
-            let i = NSMenuItem(title: text, action: nil, keyEquivalent: "")
-            i.attributedTitle = NSAttributedString(string: text, attributes: [
-                .font: NSFont.menuFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor])
-            i.isEnabled = false; i.toolTip = tip
-            sub.addItem(i)
-        }
-        @discardableResult
-        func action(_ title: String, _ sel: Selector, _ obj: Any?) -> NSMenuItem {
-            let i = NSMenuItem(title: title, action: sel, keyEquivalent: "")
-            i.target = self; i.representedObject = obj; i.keyEquivalentModifierMask = []
-            sub.addItem(i)
-            return i
-        }
-
-        // детали
-        let who = s.job.map { L("Автозапуск: ", "Autostart: ") + $0 }
-            ?? [s.agent, s.group].compactMap { $0 }.joined(separator: L(" в ", " in ")) + (s.orphan ? L(" · осиротел", " · orphaned") : "")
-        info(truncate(who, 48), tip: L("Цепочка: ", "Chain: ") + s.chain.prefix(8).joined(separator: " ← "))
-        if let t = s.tunnel { info(truncate(L("Туннель: ", "Tunnel: ") + t, 48), tip: t) }
-        if let c = s.container { info(c) }
-        if let c = s.cwd { info(truncate(tilde(c), 44), tip: c) }
-        info(["PID \(s.pid)", fmtUptime(s.etime), s.cpu >= 1 ? String(format: "CPU %.0f%%", s.cpu) : nil]
-                .compactMap { $0 }.joined(separator: " · "))
-        info(s.exposed ? L("Доступен из сети: ", "Reachable from network: ") + "\(lan ?? "*"):\(s.port)"
-                       : L("Только локально: ", "Local only: ") + s.addrs.joined(separator: ", "))
-        sub.addItem(.separator())
-
-        // действия
-        // «Открыть» — только если порт реально отвечает по HTTP
-        let local = s.http ? "http://localhost:\(s.port)" : "localhost:\(s.port)"
-        if s.http {
-            action(L("Открыть в браузере", "Open in Browser"), #selector(openURL(_:)), local)
-            if s.exposed, let ip = lan { action(L("Открыть по адресу в сети", "Open via Network Address"), #selector(openURL(_:)), "http://\(ip):\(s.port)") }
-        }
-        action(L("Скопировать адрес", "Copy Address"), #selector(copy(_:)), local)
-        if let c = s.cwd { action(L("Показать в Finder", "Show in Finder"), #selector(reveal(_:)), c) }
-        action(L("Скопировать команду", "Copy Command"), #selector(copy(_:)), s.args)
-        action(L("Скрыть", "Hide"), #selector(hide(_:)), s.hideKey)
-        sub.addItem(.separator())
-
-        if let c = s.container {
-            action(L("Остановить контейнер", "Stop Container"), #selector(stopContainer(_:)), String(c.prefix { $0 != " " }))
-        } else if !s.isVirt {
-            action(s.job != nil ? L("Остановить (автозапуск может поднять снова)", "Stop (autostart may restart it)") : L("Остановить", "Stop"),
-                   #selector(term(_:)), NSNumber(value: s.pid))
-            // зажмите ⌥ — пункт превратится в «Убить принудительно»
-            let force = action(L("Убить принудительно", "Force Kill"), #selector(kill9(_:)), NSNumber(value: s.pid))
-            force.isAlternate = true
-            force.keyEquivalentModifierMask = [.option]
-        }
-        if groupSize > 1 {
-            action(L("Остановить все из «\(s.group)» (\(groupSize))", "Stop All in “\(s.group)” (\(groupSize))"), #selector(stopGroup(_:)), s.group)
-        }
-        mi.submenu = sub
-        return mi
-    }
-
-    @objc func openURL(_ i: NSMenuItem) { if let s = i.representedObject as? String, let u = URL(string: s) { NSWorkspace.shared.open(u) } }
-    @objc func copy(_ i: NSMenuItem) {
-        guard let s = i.representedObject as? String else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s, forType: .string)
-    }
-    @objc func reveal(_ i: NSMenuItem) { if let p = i.representedObject as? String { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: p) } }
-    @objc func term(_ i: NSMenuItem) { signal(i, SIGTERM) }
-    @objc func kill9(_ i: NSMenuItem) { signal(i, SIGKILL) }
-    func signal(_ i: NSMenuItem, _ sig: Int32) {
-        guard let n = i.representedObject as? NSNumber else { return }
-        Darwin.kill(n.int32Value, sig)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { self.refresh() }
-    }
-    @objc func stopContainer(_ i: NSMenuItem) {
-        guard let name = i.representedObject as? String, let d = dockerBinary() else { return }
-        queue.async { _ = run(d, ["stop", name], timeout: 20); DispatchQueue.main.async { self.refresh() } }
-    }
-    @objc func stopGroup(_ i: NSMenuItem) {
-        guard let g = i.representedObject as? String else { return }
-        let targets = visible.filter { $0.group == g }
-        let alert = NSAlert()
-        alert.messageText = L("Остановить \(plural(targets.count)) из «\(g)»?", "Stop \(plural(targets.count)) in “\(g)”?")
-        alert.informativeText = targets.map { "\($0.port)  \($0.container.map { String($0.prefix { $0 != " " }) } ?? $0.name)" }
-            .joined(separator: "\n")
-        alert.addButton(withTitle: L("Остановить", "Stop"))
-        alert.addButton(withTitle: L("Отмена", "Cancel"))
+    @objc func toggle() {
+        if popover.isShown { popover.performClose(nil); return }
+        guard let button = item.button else { return }
+        store.history = []
+        store.page = .list
+        store.toast = nil
+        store.lan = lanIP()
+        // Вид создаётся на время показа и освобождается при закрытии — в фоне память не тратится
+        let host = NSHostingController(rootView: RootView().environmentObject(store))
+        host.sizingOptions = .preferredContentSize
+        popover.contentViewController = host
         NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let d = dockerBinary()
-        queue.async {
-            for s in targets {
-                if let c = s.container, let d = d { _ = run(d, ["stop", String(c.prefix { $0 != " " })], timeout: 20) }
-                else if !s.isVirt { Darwin.kill(s.pid, SIGTERM) }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { self.refresh() }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        refresh()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in
+            self?.handle(e) ?? e
         }
     }
-    func saveHidden() {
-        UserDefaults.standard.set(Array(hidden), forKey: "hidden")
-        refresh()
+
+    func handle(_ e: NSEvent) -> NSEvent? {
+        if e.type == .flagsChanged {
+            let down = e.modifierFlags.contains(.option)
+            if store.optionDown != down { store.optionDown = down }
+            return e
+        }
+        if e.modifierFlags.contains(.command), let c = e.charactersIgnoringModifiers?.lowercased() {
+            if c == "q" { NSApp.terminate(nil); return nil }
+            if c == "r" { store.refreshTapped(); return nil }
+        }
+        switch e.keyCode {
+        case 53:  // Esc
+            if store.page == .list { popover.performClose(nil) } else { store.goBack() }
+            return nil
+        case 123: // ←
+            if store.page != .list { store.goBack(); return nil }
+            return e
+        default:
+            return e
+        }
     }
-    @objc func hide(_ i: NSMenuItem) { if let k = i.representedObject as? String { hidden.insert(k); saveHidden() } }
-    @objc func unhide(_ i: NSMenuItem) { if let k = i.representedObject as? String { hidden.remove(k); saveHidden() } }
-    @objc func unhideAll() { hidden.removeAll(); saveHidden() }
-    @objc func toggleAll() {
-        showAll.toggle(); UserDefaults.standard.set(showAll, forKey: "showAll"); refresh()
+
+    func popoverDidClose(_ n: Notification) {
+        if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+        store.optionDown = false
+        popover.contentViewController = nil
     }
-    @objc func toggleLogin() {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: agentPlist) { try? fm.removeItem(atPath: agentPlist); return }
-        let plist: [String: Any] = ["Label": "local.portly", "RunAtLoad": true,
-                                    "ProgramArguments": [Bundle.main.executablePath ?? CommandLine.arguments[0]]]
-        try? fm.createDirectory(atPath: (agentPlist as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        (plist as NSDictionary).write(toFile: agentPlist, atomically: true)
+}
+
+// MARK: - Демо-рендер (для README и проверки вёрстки без экрана)
+
+func demoServers() -> [Server] {
+    func demo(_ port: Int, _ title: String, _ args: String, _ name: String, _ group: String, _ app: String?,
+              _ agent: String?, exposed: Bool = false, container: String? = nil, mb: Int, etime: String) -> Server {
+        var s = Server(pid: Int32(70000 + port), port: port, addrs: [exposed ? "*" : "127.0.0.1"], exposed: exposed,
+                       name: name, args: args, cwd: container == nil ? "/Users/demo/code/" + title : nil,
+                       group: group, groupAppPath: app, agent: agent, chain: [name], memKB: mb * 1024,
+                       cpu: Double(port % 7) + 0.2, etime: etime, container: container, isVirt: container != nil,
+                       orphan: false, noise: false, job: nil, tunnel: nil)
+        s.http = container == nil
+        return s
     }
+    let gpt = FileManager.default.fileExists(atPath: "/Applications/ChatGPT.app") ? "/Applications/ChatGPT.app" : nil
+    let claude = FileManager.default.fileExists(atPath: "/Applications/Claude.app") ? "/Applications/Claude.app" : nil
+    let docker = FileManager.default.fileExists(atPath: "/Applications/Docker.app") ? "/Applications/Docker.app" : nil
+    return [
+        demo(6006, "OPEN-CRM", "python3 -m http.server 6006", "http.server 6006", "ChatGPT", gpt, "Codex", mb: 3, etime: "28:10"),
+        demo(5173, "portly-web", "node /Users/demo/code/portly-web/node_modules/.bin/vite", "vite", "ChatGPT", gpt, "Codex", mb: 86, etime: "12:40"),
+        demo(3000, "dashboard", "node node_modules/.bin/next dev -H 0.0.0.0", "next dev", "Claude", claude, "Claude Code",
+             exposed: true, mb: 214, etime: "01:24:05"),
+        demo(8000, "api-gateway", "python3 -m uvicorn main:app --reload", "uvicorn", "Claude", claude, "Claude Code", mb: 96, etime: "47:02"),
+        demo(5432, "postgres", "com.docker.backend", "postgres", "Docker Desktop", docker, nil,
+             container: "postgres (postgres:16)", mb: 42, etime: "03:15:44"),
+    ]
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--render"), i + 1 < CommandLine.arguments.count {
+    let out = CommandLine.arguments[i + 1]
+    let which = i + 2 < CommandLine.arguments.count ? CommandLine.arguments[i + 2] : "list"
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    let st = Store()
+    st.persist = false
+    st.servers = demoServers()
+    st.hidden = ["cmd:redis@6379", "cmd:docs@8080"]
+    st.collapsed = []
+    st.showAll = false
+    st.lan = "192.168.1.15"
+    switch which {
+    case "detail": st.page = .detail(st.servers[2].id)
+    case "settings": st.page = .settings
+    case "group": st.page = .group("Claude")
+    case "hidden": st.page = .hidden
+    case "empty": st.servers = []
+    default: break
+    }
+    let host = NSHostingView(rootView: RootView().environmentObject(st))
+    host.appearance = NSAppearance(named: .darkAqua)
+    let win = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: P.width, height: 600), styleMask: .borderless,
+                       backing: .buffered, defer: false)
+    win.contentView = host
+    for _ in 0..<4 {
+        host.layoutSubtreeIfNeeded()
+        win.setContentSize(host.fittingSize)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+    }
+    let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+    print("\(out): \(Int(host.bounds.width))×\(Int(host.bounds.height))")
+    exit(0)
 }
 
 let app = NSApplication.shared
