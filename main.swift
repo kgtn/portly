@@ -36,6 +36,56 @@ struct Server {
     let isVirt: Bool           // docker/orbstack/VM-бэкенд — не убивать
     let orphan: Bool           // родитель завершился, автор восстановлен по responsible pid
     let noise: Bool            // системный/служебный порт приложения
+    let job: String?           // метка LaunchAgent, если процесс запущен автозапуском
+    let tunnel: String?        // для ssh -L: куда ведёт туннель
+    var http: Bool = false     // порт отвечает по HTTP (можно открыть в браузере)
+
+    /// Ключ для «Скрыть»: переживает перезапуск процесса (PID не используется).
+    var hideKey: String {
+        if let c = container { return "container:" + String(c.prefix { $0 != " " }) }
+        if let j = job { return "job:" + j }
+        return "cmd:\(name)@\(port)"
+    }
+}
+
+/// Человеческое имя скрытого элемента по его ключу.
+func hideKeyTitle(_ key: String) -> String {
+    if key.hasPrefix("container:") { return "Контейнер " + key.dropFirst(10) }
+    if key.hasPrefix("job:") { return "Автозапуск " + key.dropFirst(4) }
+    let s = key.hasPrefix("cmd:") ? String(key.dropFirst(4)) : key
+    guard let at = s.lastIndex(of: "@") else { return s }
+    return "\(s[s.index(after: at)...])  \(s[..<at])"
+}
+
+// MARK: - Проверка HTTP
+
+/// Кеш «отвечает ли порт по HTTP»: pid:port -> (результат, когда проверяли).
+/// Отрицательный результат перепроверяется через 30 с (сервер мог ещё стартовать).
+var httpCache: [String: (ok: Bool, at: Date)] = [:]
+
+func probeHTTP(port: Int, addrs: [String]) -> Bool {
+    let host = addrs.contains { ["*", "0.0.0.0", "127.0.0.1"].contains($0) } ? "127.0.0.1"
+        : (addrs.contains { $0 == "::" || $0 == "::1" } ? "::1" : (addrs.first ?? "127.0.0.1"))
+    var hints = addrinfo()
+    hints.ai_socktype = SOCK_STREAM
+    hints.ai_flags = AI_NUMERICHOST
+    var res: UnsafeMutablePointer<addrinfo>?
+    guard getaddrinfo(host, String(port), &hints, &res) == 0, let ai = res else { return false }
+    defer { freeaddrinfo(res) }
+    let fd = socket(ai.pointee.ai_family, SOCK_STREAM, 0)
+    guard fd >= 0 else { return false }
+    defer { close(fd) }
+    var tv = timeval(tv_sec: 0, tv_usec: 700_000)
+    let tvLen = socklen_t(MemoryLayout<timeval>.size)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, tvLen)
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, tvLen)
+    var one: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+    guard connect(fd, ai.pointee.ai_addr, ai.pointee.ai_addrlen) == 0 else { return false }
+    let req = "HEAD / HTTP/1.0\r\nHost: localhost\r\nUser-Agent: Portly\r\n\r\n"
+    guard req.withCString({ send(fd, $0, strlen($0), 0) }) > 0 else { return false }
+    var buf = [UInt8](repeating: 0, count: 5)
+    return recv(fd, &buf, 5, MSG_WAITALL) == 5 && buf == Array("HTTP/".utf8)
 }
 
 // MARK: - Сбор данных
@@ -232,7 +282,22 @@ func collect() -> [Server] {
     let needDocker = listeners.contains { l in virtMarkers.contains { exe(l.pid).lowercased().contains($0) } }
     let docker = needDocker ? dockerPorts() : [:]
 
-    return listeners.compactMap { l in
+    // pid -> метка задания launchd (запрашиваем только если понадобится)
+    var jobs: [Int32: String]?
+    func jobLabel(_ pid: Int32) -> String? {
+        if jobs == nil {
+            var m: [Int32: String] = [:]
+            for line in run("/bin/launchctl", ["list"]).split(separator: "\n").dropFirst() {
+                let f = line.split(separator: "\t")
+                if f.count == 3, let p = Int32(f[0]) { m[p] = String(f[2]) }
+            }
+            jobs = m
+        }
+        guard let l = jobs?[pid], !l.hasPrefix("application."), !l.hasPrefix("com.apple.") else { return nil }
+        return l
+    }
+
+    var result: [Server] = listeners.compactMap { l in
         guard let p = procs[l.pid] else { return nil }
         let myExe = exe(l.pid)
         // предки (без launchd)
@@ -253,10 +318,25 @@ func collect() -> [Server] {
         let selfAgent = agentOf(p, exe: myExe)
         let agent = selfAgent ?? anc.lazy.compactMap { agentOf($0, exe: exe($0.pid)) }.first
         let launcher = anc.reversed().lazy.compactMap { outerApp(exe($0.pid)) }.first
+        // Корень цепочки запущен launchd? Тогда это, скорее всего, LaunchAgent (автозапуск, brew services…)
+        let root = anc.last ?? p
+        let job = root.ppid == 1 ? jobLabel(root.pid) : nil   // GUI-приложения (application.*) отфильтрованы
         let group: String
-        if let a = launcher { group = a.name }
+        if job != nil { group = "Автозапуск" }
+        else if let a = launcher { group = a.name }
         else if let top = anc.last { group = baseName(exe(top.pid).isEmpty ? top.args : exe(top.pid)) }
         else { group = "Фоновые (launchd)" }
+
+        // ssh -L: показываем, куда ведёт туннель
+        var tunnel: String?
+        if baseName(myExe) == "ssh" {
+            let toks = argTokens(p, exe: myExe)
+            if let i = toks.firstIndex(of: "-L"), i + 1 < toks.count, let dest = toks.last, !dest.hasPrefix("-") {
+                let spec = toks[i + 1].split(separator: ":")
+                let target = spec.count >= 2 ? "\(spec[spec.count - 2]):\(spec[spec.count - 1])" : toks[i + 1]
+                tunnel = "\(dest) → \(target)"
+            }
+        }
 
         let lowerExe = myExe.lowercased()
         let isVirt = virtMarkers.contains { lowerExe.contains($0) }
@@ -278,13 +358,27 @@ func collect() -> [Server] {
         let cont = docker[l.port]
         return Server(
             pid: l.pid, port: l.port, addrs: addrs, exposed: exposed,
-            name: cont.map { "🐳 " + $0.name } ?? shortName(p, exe: myExe),
-            args: p.args, cwd: cwdOf(l.pid), group: group, groupAppPath: launcher?.path,
+            name: cont.map { $0.name } ?? (tunnel != nil ? "ssh-туннель" : shortName(p, exe: myExe)),
+            args: p.args, cwd: cwdOf(l.pid), group: group, groupAppPath: job == nil ? launcher?.path : nil,
             agent: agent, chain: [baseName(myExe.isEmpty ? p.args : myExe)] + anc.map { baseName(exe($0.pid).isEmpty ? $0.args : exe($0.pid)) },
             memKB: subtreeKB(l.pid), cpu: p.cpu, etime: p.etime,
-            container: cont.map { "\($0.name) (\($0.image))" }, isVirt: isVirt, orphan: orphan, noise: noise)
+            container: cont.map { "\($0.name) (\($0.image))" }, isVirt: isVirt, orphan: orphan, noise: noise, job: job, tunnel: tunnel)
     }
-    .sorted { ($0.group, $0.port) < ($1.group, $1.port) }
+
+    // HTTP-проверка: один раз на процесс+порт, отрицательные — повторно через 30 с
+    let now = Date()
+    var alive = Set<String>()
+    for i in result.indices where !result[i].noise {
+        let key = "\(result[i].pid):\(result[i].port)"
+        alive.insert(key)
+        if let c = httpCache[key], c.ok || now.timeIntervalSince(c.at) < 30 { result[i].http = c.ok; continue }
+        let ok = probeHTTP(port: result[i].port, addrs: result[i].addrs)
+        httpCache[key] = (ok, now)
+        result[i].http = ok
+    }
+    httpCache = httpCache.filter { alive.contains($0.key) }
+
+    return result.sorted { ($0.group, $0.port) < ($1.group, $1.port) }
 }
 
 func lanIP() -> String? {
@@ -329,12 +423,14 @@ func tilde(_ p: String) -> String {
 
 if CommandLine.arguments.contains("--dump") {
     let all = CommandLine.arguments.contains("--all")
+    let hiddenKeys = Set(UserDefaults.standard.stringArray(forKey: "hidden") ?? [])
     for s in collect() where all || !s.noise {
-        let who = [s.group, s.agent, s.orphan ? "(осиротел)" : nil].compactMap { $0 }.joined(separator: " → ")
+        let who = [s.group, s.job ?? s.agent, s.orphan ? "(осиротел)" : nil].compactMap { $0 }.joined(separator: " → ")
         func pad(_ x: String, _ n: Int) -> String { x.count >= n ? x + " " : x + String(repeating: " ", count: n - x.count) }
         print(pad(":\(s.port)", 7) + pad(s.name, 30) + pad(who, 26) + pad(s.addrs.joined(separator: ","), 12)
               + pad("pid \(s.pid)", 10) + pad(fmtMem(s.memKB), 8) + pad("up " + fmtUptime(s.etime), 12)
-              + tilde(s.cwd ?? "-") + (s.noise ? "  [служебный]" : ""))
+              + tilde(s.cwd ?? "-") + (s.http ? "  [http]" : "") + (s.tunnel.map { "  [туннель \($0)]" } ?? "")
+              + (s.noise ? "  [служебный]" : "") + (hiddenKeys.contains(s.hideKey) ? "  [скрыт]" : ""))
     }
     exit(0)
 }
@@ -421,7 +517,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         RunLoop.main.add(t, forMode: .common)
     }
 
-    var visible: [Server] { showAll ? servers : servers.filter { !$0.noise } }
+    var hidden = Set(UserDefaults.standard.stringArray(forKey: "hidden") ?? [])
+    var visible: [Server] { servers.filter { (showAll || !$0.noise) && !hidden.contains($0.hideKey) } }
 
     func refresh() {
         guard !refreshing else { return }
@@ -483,6 +580,21 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         login.state = FileManager.default.fileExists(atPath: agentPlist) ? .on : .off
         login.target = self
         sm.addItem(login)
+        if !hidden.isEmpty {
+            let h = NSMenuItem(title: "Скрытые (\(hidden.count))", action: nil, keyEquivalent: "")
+            let hm = NSMenu()
+            for key in hidden.sorted() {
+                let i = NSMenuItem(title: hideKeyTitle(key), action: #selector(unhide(_:)), keyEquivalent: "")
+                i.target = self; i.representedObject = key; i.toolTip = "Нажмите, чтобы снова показывать"
+                hm.addItem(i)
+            }
+            hm.addItem(.separator())
+            let all = NSMenuItem(title: "Показать все", action: #selector(unhideAll), keyEquivalent: "")
+            all.target = self
+            hm.addItem(all)
+            h.submenu = hm
+            sm.addItem(h)
+        }
         sm.addItem(.separator())
         for (c, t) in [(NSColor.systemGreen, "только этот Mac"), (.systemOrange, "доступен из сети"), (.systemBlue, "Docker-контейнер")] {
             let i = NSMenuItem(title: t, action: nil, keyEquivalent: ""); i.image = dot(c); i.isEnabled = false; sm.addItem(i)
@@ -531,8 +643,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // детали
-        let who = [s.agent, s.group].compactMap { $0 }.joined(separator: " в ")
-        info((who.isEmpty ? s.group : who) + (s.orphan ? " · осиротел" : ""), tip: "Цепочка: " + s.chain.prefix(8).joined(separator: " ← "))
+        let who = s.job.map { "Автозапуск: " + $0 }
+            ?? [s.agent, s.group].compactMap { $0 }.joined(separator: " в ") + (s.orphan ? " · осиротел" : "")
+        info(truncate(who, 48), tip: "Цепочка: " + s.chain.prefix(8).joined(separator: " ← "))
+        if let t = s.tunnel { info(truncate("Туннель: " + t, 48), tip: t) }
         if let c = s.container { info(c) }
         if let c = s.cwd { info(truncate(tilde(c), 44), tip: c) }
         info(["PID \(s.pid)", fmtUptime(s.etime), s.cpu >= 1 ? String(format: "CPU %.0f%%", s.cpu) : nil]
@@ -541,18 +655,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sub.addItem(.separator())
 
         // действия
-        let local = "http://localhost:\(s.port)"
-        action("Открыть в браузере", #selector(openURL(_:)), local)
-        if s.exposed, let ip = lan { action("Открыть по адресу в сети", #selector(openURL(_:)), "http://\(ip):\(s.port)") }
+        // «Открыть» — только если порт реально отвечает по HTTP
+        let local = s.http ? "http://localhost:\(s.port)" : "localhost:\(s.port)"
+        if s.http {
+            action("Открыть в браузере", #selector(openURL(_:)), local)
+            if s.exposed, let ip = lan { action("Открыть по адресу в сети", #selector(openURL(_:)), "http://\(ip):\(s.port)") }
+        }
         action("Скопировать адрес", #selector(copy(_:)), local)
         if let c = s.cwd { action("Показать в Finder", #selector(reveal(_:)), c) }
         action("Скопировать команду", #selector(copy(_:)), s.args)
+        action("Скрыть", #selector(hide(_:)), s.hideKey)
         sub.addItem(.separator())
 
         if let c = s.container {
             action("Остановить контейнер", #selector(stopContainer(_:)), String(c.prefix { $0 != " " }))
         } else if !s.isVirt {
-            action("Остановить", #selector(term(_:)), NSNumber(value: s.pid))
+            action(s.job != nil ? "Остановить (автозапуск может поднять снова)" : "Остановить",
+                   #selector(term(_:)), NSNumber(value: s.pid))
             // зажмите ⌥ — пункт превратится в «Убить принудительно»
             let force = action("Убить принудительно", #selector(kill9(_:)), NSNumber(value: s.pid))
             force.isAlternate = true
@@ -602,6 +721,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { self.refresh() }
         }
     }
+    func saveHidden() {
+        UserDefaults.standard.set(Array(hidden), forKey: "hidden")
+        refresh()
+    }
+    @objc func hide(_ i: NSMenuItem) { if let k = i.representedObject as? String { hidden.insert(k); saveHidden() } }
+    @objc func unhide(_ i: NSMenuItem) { if let k = i.representedObject as? String { hidden.remove(k); saveHidden() } }
+    @objc func unhideAll() { hidden.removeAll(); saveHidden() }
     @objc func toggleAll() {
         showAll.toggle(); UserDefaults.standard.set(showAll, forKey: "showAll"); refresh()
     }
