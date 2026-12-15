@@ -1,46 +1,104 @@
-# Portly
+<p align="center">
+  <img src="docs/icon.png" width="128" height="128" alt="Portly icon">
+</p>
 
-Крошечная утилита для строки меню macOS: показывает, какие dev-серверы, контейнеры и прочие слушающие порты сейчас запущены, кто их запустил (IDE, терминал, AI-агент) и на каком адресе они слушают. Отсюда же их можно открыть или остановить.
+<h1 align="center">Portly</h1>
 
-Помогает, когда агенты в разных IDE поднимают серверы в фоне, а потом про них все забывают.
+<p align="center">
+  A tiny macOS menu bar app that shows every dev server running on your Mac,<br>
+  <b>who started it</b> (IDE, terminal, AI coding agent) and <b>where it listens</b>.
+</p>
 
-## Что показывает
+<p align="center">
+  <a href="https://github.com/kgtn/portly/releases/latest">Download</a> ·
+  <a href="README.ru.md">Русский</a>
+</p>
 
-- **Порт, команду и проект**: `3000   next dev  shop-web   612 MB`.
-- **Кто запустил**: приложение (Cursor, VS Code, iTerm2, Claude…) и CLI-агент (Claude Code, Codex, Gemini CLI, Aider…).
-- **Осиротевшие процессы**: если агент запустил сервер в фоне и родительский shell уже завершился, автор восстанавливается через «ответственный процесс» macOS (как в Activity Monitor).
-- **Видимость по сети**: зелёная точка значит только этот Mac, оранжевая — доступен из сети, синяя — Docker-контейнер.
-- **Автозапуск**: процессы, поднятые LaunchAgent (в том числе `brew services`), собираются в группу «Автозапуск» с меткой задания.
-- **SSH-туннели**: для `ssh -L` показывается, куда ведёт туннель.
-- **Ресурсы**: память процесса вместе с дочерними, CPU, время работы.
+---
 
-## Действия
+AI coding agents in Cursor, VS Code, Claude Code, Codex and friends love to spin up `npm run dev`, `vite`, `uvicorn` or a Docker container in the background, and then forget about them. A week later your Mac is slow and you have no idea what is listening on `:3000`, `:5173` and `:8000`.
 
-Открыть в браузере (локально или по LAN-адресу; пункт есть, только если порт отвечает по HTTP), скопировать адрес или команду, показать папку в Finder, остановить процесс (с зажатым ⌥ — убить принудительно), остановить контейнер, остановить все серверы группы.
+Portly sits in the menu bar with a counter of running servers. Click it to see what they are, who launched them and how much memory they use, and stop the ones you don't need.
 
-**Скрыть**: сервер пропадает из меню и счётчика и остаётся скрытым после перезапуска. Для автозапуска скрывается всё задание, для контейнера — контейнер, для остальных — пара «команда + порт». Вернуть можно в «Настройки → Скрытые».
+## Features
 
-Служебные порты обычных приложений (AirPlay, VPN и т.п.) скрыты по умолчанию. Показать их можно в разделе «Настройки».
+- **Every listening TCP port, grouped by launcher**: Cursor, VS Code, Windsurf, Zed, JetBrains IDEs, iTerm2, Terminal, Warp, Ghostty, Claude, Docker Desktop, OrbStack and any other app.
+- **AI agent detection**: shows whether a server was started by Claude Code, Codex, Gemini CLI, Aider, opencode, Amp, Goose, Cursor Agent, Copilot CLI and others.
+- **Orphaned processes**: when an agent starts a server in the background and its shell exits, the server is re-parented to `launchd` and the trail is lost. Portly recovers the original author through macOS's *responsible process*, the same one Activity Monitor uses.
+- **Network exposure at a glance**:
+  - green dot: reachable only from this Mac;
+  - orange dot: listening on all interfaces, so reachable from your LAN;
+  - blue dot: Docker container.
+- **Docker-aware**: published ports are mapped to container names and images, and "Stop" runs `docker stop`.
+- **Autostart and tunnels**: processes started by LaunchAgents (including `brew services`) are grouped under "Autostart" with the job label. For `ssh -L` tunnels Portly shows where they lead.
+- **Useful details**: project folder, PID, memory including child processes, CPU and uptime.
+- **Actions**: open in browser (only offered when the port really speaks HTTP), open via LAN IP, copy the address or full command, reveal the folder in Finder, stop (hold <kbd>⌥</kbd> to force kill), or stop a whole group.
+- **Hide what you don't care about**: hidden servers disappear from the menu and the counter, and stay hidden across restarts.
+- **Lightweight**: a single Swift file, no dependencies, about 20 MB of RAM and near-zero CPU when idle. The menu is only built when you open it.
 
-## Установка
+> **Note:** the interface is currently in Russian.
 
-Нужны только Command Line Tools (`xcode-select --install`), Xcode не требуется.
+## Install
+
+### Download
+
+1. Download `Portly-<version>.zip` from the [latest release](https://github.com/kgtn/portly/releases/latest). It's a universal build for Apple Silicon and Intel.
+2. Unzip it and move `Portly.app` to `/Applications` or `~/Applications`.
+3. Portly is not notarized by Apple, so macOS will refuse to open it the first time. Remove the quarantine flag once:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Portly.app
+   ```
+
+   Alternatively, try to open it, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+### Build from source
+
+All you need is the Xcode Command Line Tools (`xcode-select --install`); full Xcode is not required.
 
 ```bash
+git clone https://github.com/kgtn/portly.git
+cd portly
 ./build.sh install
 ```
 
-Собирает `Portly.app` (около 700 КБ, большая часть — иконка), кладёт его в `~/Applications` и запускает. Автозапуск при входе включается в меню: «Настройки → Запускать при входе».
+This builds `Portly.app`, copies it to `~/Applications` and launches it. To start Portly at login, use **Settings → Launch at login** in its menu.
 
-## Отладка
+## Command line
+
+The same binary can print the list to your terminal:
 
 ```bash
-~/Applications/Portly.app/Contents/MacOS/Portly --dump        # список серверов в терминал
-~/Applications/Portly.app/Contents/MacOS/Portly --dump --all  # включая служебные
+~/Applications/Portly.app/Contents/MacOS/Portly --dump        # what the menu shows
+~/Applications/Portly.app/Contents/MacOS/Portly --dump --all  # including system and app ports
 ```
 
-Если Launchpad показывает старую иконку, выполните `killall Dock`.
+## How it works
 
-## Как устроено
+Every 5 seconds Portly runs `lsof -iTCP -sTCP:LISTEN` and `ps` on a background thread. For each listening process it then:
 
-Весь код в одном файле `main.swift` (AppKit, без зависимостей). Иконку рисует `tools/make-icon.swift`; чтобы перерисовать её, удалите `AppIcon.icns` и пересоберите. Раз в 5 секунд приложение опрашивает `lsof` и `ps` в фоновом потоке, а само меню строится только в момент открытия. Потребление: около 11 МБ памяти и почти 0% CPU в простое.
+- walks the parent chain to find the app and the AI agent that started it;
+- asks macOS for the *responsible process* when the parent is gone;
+- checks `launchctl list` to spot LaunchAgent jobs;
+- reads the working directory through `proc_pidinfo`;
+- sends a single `HEAD /` request to find out whether the port speaks HTTP. Each process and port pair is checked once, and failures are retried after 30 seconds.
+
+Ports that belong to regular GUI apps and system daemons (AirPlay, VPN clients, sync tools) are hidden by default. You can show them from Settings.
+
+Portly only sees processes owned by your user and does not need any special permissions.
+
+## Requirements
+
+macOS 12 Monterey or later.
+
+## Building a release
+
+```bash
+./build.sh release   # universal (arm64 + x86_64) build → dist/Portly-<version>.zip
+```
+
+The app icon is drawn in code by `tools/make-icon.swift`. To regenerate it, delete `AppIcon.icns` and rebuild.
+
+## License
+
+[MIT](LICENSE)

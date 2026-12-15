@@ -2,8 +2,12 @@
 # Сборка Portly.app из одного файла. Нужны только Xcode Command Line Tools (xcode-select --install).
 #   ./build.sh           — собрать в ./build/Portly.app
 #   ./build.sh install   — собрать, положить в ~/Applications и запустить
+#   ./build.sh release   — универсальная сборка (arm64 + x86_64) в dist/Portly-<версия>.zip
 set -euo pipefail
 cd "$(dirname "$0")"
+
+VERSION="1.1.0"
+MODE="${1:-}"
 
 APP="build/Portly.app"
 rm -rf build
@@ -23,9 +27,17 @@ if [[ ! -f AppIcon.icns ]]; then
 fi
 cp AppIcon.icns "$APP/Contents/Resources/"
 
-swiftc -O -o "$APP/Contents/MacOS/Portly" main.swift -framework AppKit
+if [[ "$MODE" == "release" ]]; then
+  for arch in arm64 x86_64; do
+    swiftc -O -target "$arch-apple-macos12.0" -o "build/Portly-$arch" main.swift -framework AppKit
+  done
+  lipo -create build/Portly-arm64 build/Portly-x86_64 -output "$APP/Contents/MacOS/Portly"
+  rm build/Portly-arm64 build/Portly-x86_64
+else
+  swiftc -O -o "$APP/Contents/MacOS/Portly" main.swift -framework AppKit
+fi
 
-cat > "$APP/Contents/Info.plist" <<'EOF'
+cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -34,7 +46,9 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleExecutable</key><string>Portly</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>NSHumanReadableCopyright</key><string>MIT License</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSUIElement</key><true/>
 </dict></plist>
@@ -43,7 +57,15 @@ EOF
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 echo "Собрано: $APP ($(du -sh "$APP" | cut -f1))"
 
-if [[ "${1:-}" == "install" ]]; then
+if [[ "$MODE" == "release" ]]; then
+  mkdir -p dist
+  ZIP="dist/Portly-$VERSION.zip"
+  rm -f "$ZIP"
+  ditto -c -k --keepParent "$APP" "$ZIP"
+  echo "Релиз: $ZIP ($(du -h "$ZIP" | cut -f1)), $(lipo -archs "$APP/Contents/MacOS/Portly")"
+fi
+
+if [[ "$MODE" == "install" ]]; then
   pkill -x Portly 2>/dev/null || true
   mkdir -p ~/Applications
   rm -rf ~/Applications/Portly.app
