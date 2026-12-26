@@ -22,37 +22,35 @@ shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
 shadow.shadowOffset = NSSize(width: 0, height: -12)
 shadow.shadowBlurRadius = 28
 shadow.set()
-rgb(0x161B2B).setFill()
+rgb(0x1467E8).setFill()
 platePath.fill()
 NSGraphicsContext.restoreGraphicsState()
-NSGradient(starting: rgb(0x232A40), ending: rgb(0x0F1320))!.draw(in: platePath, angle: -90)
+NSGradient(starting: rgb(0x3FA9FF), ending: rgb(0x0B55DB))!.draw(in: platePath, angle: -90)
 // тонкий светлый кант сверху
-rgb(0xFFFFFF, 0.06).setStroke()
+rgb(0xFFFFFF, 0.18).setStroke()
 let rim = NSBezierPath(roundedRect: plate.insetBy(dx: 2, dy: 2), xRadius: 183, yRadius: 183)
 rim.lineWidth = 4
 rim.stroke()
 
-let c = NSPoint(x: 512, y: 512)
-
-// Волны: по две дуги с каждой стороны, внешняя бледнее
-func arc(_ r: CGFloat, from a0: CGFloat, to a1: CGFloat, alpha: CGFloat) {
-    let p = NSBezierPath()
-    p.appendArc(withCenter: c, radius: r, startAngle: a0, endAngle: a1)
-    p.lineWidth = 46
-    p.lineCapStyle = .round
-    rgb(0xF2F5FA, alpha).setStroke()
-    p.stroke()
+// Знак — буква «P», у которой чаша — открытый порт. Та же геометрия, что у PortMark в main.swift (сетка 24×24)
+let k: CGFloat = 25
+func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 512 + (x - 12) * k, y: 512 - (y - 12) * k) }
+func disc(_ r: CGFloat) -> NSBezierPath {
+    let c = pt(12, 9.3)
+    return NSBezierPath(ovalIn: NSRect(x: c.x - r * k, y: c.y - r * k, width: 2 * r * k, height: 2 * r * k))
 }
-for (r, a) in [(CGFloat(180), CGFloat(0.95)), (290, 0.5)] {
-    arc(r, from: -38, to: 38, alpha: a)
-    arc(r, from: 142, to: 218, alpha: a)
-}
+rgb(0x07327F).setFill()
+disc(5.75).fill()
+let mark = disc(5.75)
+mark.move(to: pt(6.25, 9.3))
+mark.line(to: pt(6.25, 20.5))
+mark.lineWidth = 2.7 * k
+mark.lineCapStyle = .round
+rgb(0xFFFFFF).setStroke()
+mark.stroke()
 
-// Центральная точка — «сервер жив»: зелёная с ореолом
-rgb(0x34C759, 0.22).setFill()
-NSBezierPath(ovalIn: NSRect(x: c.x - 108, y: c.y - 108, width: 216, height: 216)).fill()
-NSGradient(starting: rgb(0x5BE07F), ending: rgb(0x24A848))!
-    .draw(in: NSBezierPath(ovalIn: NSRect(x: c.x - 72, y: c.y - 72, width: 144, height: 144)), angle: -90)
+// Зелёная точка внутри порта — «сервер жив»
+NSGradient(starting: rgb(0x6BF096), ending: rgb(0x2BCB5C))!.draw(in: disc(2.2), angle: -90)
 
 NSGraphicsContext.restoreGraphicsState()
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))

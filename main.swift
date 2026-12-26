@@ -462,26 +462,18 @@ func plural(_ n: Int) -> String {
 
 // MARK: - Внешний вид
 
-extension Color {
-    init(hex: UInt32, _ alpha: Double = 1) {
-        self.init(.sRGB, red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255,
-                  blue: Double(hex & 0xFF) / 255, opacity: alpha)
-    }
-}
-
-/// Палитра панели (тёмная, как в макете).
+/// Системные цвета: сами подстраиваются под светлую и тёмную тему и повышенный контраст.
 enum P {
-    static let text = Color(hex: 0xF6F7FC)
-    static let second = Color(hex: 0xB3B8C6)
-    static let muted = Color(hex: 0x9BA2B4)
-    static let soft = Color(hex: 0xC5CAD6)
-    static let line = Color.white.opacity(0.10)
-    static let green = Color(hex: 0x4BE5AA)
-    static let blue = Color(hex: 0x72B6FF)
-    static let orange = Color(hex: 0xFFBD66)
-    static let red = Color(hex: 0xFF8585)
-    static let background = LinearGradient(colors: [Color(hex: 0x232732), Color(hex: 0x191E2A)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let text = Color(nsColor: .labelColor)
+    static let second = Color(nsColor: .secondaryLabelColor)
+    static let muted = Color(nsColor: .tertiaryLabelColor)
+    static let line = Color(nsColor: .separatorColor)
+    static let fill = Color.primary.opacity(0.07)
+    static let press = Color.primary.opacity(0.13)
+    static let green = Color(nsColor: .systemGreen)
+    static let blue = Color(nsColor: .systemBlue)
+    static let orange = Color(nsColor: .systemOrange)
+    static let red = Color(nsColor: .systemRed)
     static let width: CGFloat = 340
 }
 
@@ -564,6 +556,7 @@ final class Store: ObservableObject {
     var lan: String?
     var persist = true                       // в режиме --render ничего не сохраняем
     var onRefresh: () -> Void = {}
+    var onLeave: () -> Void = {}             // открыли что-то в другом приложении — панель больше не нужна
     let agentPlist = NSHomeDirectory() + "/Library/LaunchAgents/local.portly.plist"
 
     var visible: [Server] { servers.filter { (showAll || !$0.noise) && !hidden.contains($0.hideKey) } }
@@ -580,12 +573,12 @@ final class Store: ObservableObject {
     // навигация
     func go(_ p: Page) {
         history.append(page)
-        withAnimation(.easeOut(duration: 0.14)) { page = p }
+        withAnimation(M.motion) { page = p }
     }
-    func goBack() { withAnimation(.easeOut(duration: 0.14)) { page = history.popLast() ?? .list } }
+    func goBack() { withAnimation(M.motion) { page = history.popLast() ?? .list } }
     func home() {
         history = []
-        withAnimation(.easeOut(duration: 0.14)) { page = .list }
+        withAnimation(M.motion) { page = .list }
     }
 
     // уведомления внизу панели
@@ -603,8 +596,8 @@ final class Store: ObservableObject {
         NSPasteboard.general.setString(text, forType: .string)
         notify(L("Скопировано в буфер обмена", "Copied to clipboard"))
     }
-    func open(_ url: String) { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }
-    func reveal(_ path: String) { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) }
+    func open(_ url: String) { if let u = URL(string: url) { NSWorkspace.shared.open(u) }; onLeave() }
+    func reveal(_ path: String) { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path); onLeave() }
     func refreshTapped() {
         withAnimation(.easeInOut(duration: 0.54)) { spin += 360 }
         onRefresh()
@@ -612,7 +605,7 @@ final class Store: ObservableObject {
     }
     func save(_ key: String, _ value: Any) { if persist { UserDefaults.standard.set(value, forKey: key) } }
     func toggleCollapse(_ g: String) {
-        withAnimation(.easeOut(duration: 0.15)) { if collapsed.contains(g) { collapsed.remove(g) } else { collapsed.insert(g) } }
+        withAnimation(M.motion) { if collapsed.contains(g) { collapsed.remove(g) } else { collapsed.insert(g) } }
         save("collapsed", Array(collapsed))
     }
     func hide(_ items: [Server]) {
@@ -695,7 +688,7 @@ enum T {
     static let small = Font.system(size: 12)
     static let caption = Font.system(size: 11)
     static let section = Font.system(size: 11, weight: .semibold)      // заголовки групп и разделов
-    static let port = Font.system(size: 12, weight: .semibold, design: .monospaced)
+    static let port = Font.system(size: 12, design: .monospaced)
     static let mono = Font.system(size: 12, design: .monospaced)
 }
 
@@ -704,6 +697,8 @@ enum M {
     static let rowHeight: CGFloat = 42
     static let icon: CGFloat = 26        // кнопки-иконки
     static let radius: CGFloat = 7       // подсветка строк и кнопок
+    static let panelRadius: CGFloat = 13 // углы панели: подсветка строк + отступ до края
+    static let motion = Animation.easeOut(duration: 0.18)   // одна на смену экрана и высоту панели
 }
 
 // MARK: - Элементы
@@ -728,8 +723,8 @@ struct HoverBody: View {
             .onHover { hover = $0 }
     }
     var fill: Color {
-        if configuration.isPressed { return Color.white.opacity(0.12) }
-        if hover { return danger ? P.red.opacity(0.08) : Color.white.opacity(0.06) }
+        if configuration.isPressed { return P.press }
+        if hover { return danger ? P.red.opacity(0.12) : P.fill }
         return .clear
     }
 }
@@ -738,32 +733,46 @@ struct Rule: View {
     var body: some View { Rectangle().fill(P.line).frame(height: 1) }
 }
 
-/// Значок Portly: точка и две пары волн.
-struct RadioWaves: Shape {
+/// Знак Portly: буква «P», у которой чаша — открытый порт, а точка внутри — живой сервер. Сетка 24×24.
+struct PortMark: Shape {
+    static let line: CGFloat = 2.3, dot: CGFloat = 2.1
+    static func center(in r: CGRect) -> CGPoint { CGPoint(x: r.minX + r.width / 2, y: r.minY + r.width * 9.3 / 24) }
     func path(in r: CGRect) -> Path {
-        let k = r.width / 24
-        let c = CGPoint(x: r.midX, y: r.midY)
-        var p = Path()
-        for radius: CGFloat in [6.65, 10.75] {
-            // каждая дуга — отдельный подпуть, иначе Path соединит их отрезком
-            for start in [135.0, -45.0] {
-                let a = CGFloat(start) * .pi / 180
-                p.move(to: CGPoint(x: c.x + radius * k * cos(a), y: c.y + radius * k * sin(a)))
-                p.addArc(center: c, radius: radius * k, startAngle: .degrees(start), endAngle: .degrees(start + 90), clockwise: false)
-            }
-        }
+        let k = r.width / 24, c = Self.center(in: r), b = 5.75 * k
+        var p = Path(ellipseIn: CGRect(x: c.x - b, y: c.y - b, width: 2 * b, height: 2 * b))
+        p.move(to: CGPoint(x: c.x - b, y: c.y))
+        p.addLine(to: CGPoint(x: c.x - b, y: r.minY + 20.5 * k))
         return p
+    }
+
+    /// Одноцветная версия для строки меню.
+    static func menuBarImage(size: CGFloat) -> NSImage {
+        let img = NSImage(size: NSSize(width: size, height: size), flipped: true) { r in
+            guard let g = NSGraphicsContext.current?.cgContext else { return false }
+            let k = r.width / 24, c = center(in: r), d = dot * k
+            g.setLineWidth(line * k)
+            g.setLineCap(.round)
+            g.addPath(PortMark().path(in: r).cgPath)
+            g.strokePath()
+            g.fillEllipse(in: CGRect(x: c.x - d, y: c.y - d, width: 2 * d, height: 2 * d))
+            return true
+        }
+        img.isTemplate = true
+        img.accessibilityDescription = "Portly"
+        return img
     }
 }
 
 struct Logo: View {
     var size: CGFloat = 26
-    var color: Color = Color(hex: 0xF5F7FF)
+    var color: Color = P.text
     var dot: Color = P.green
     var body: some View {
+        let k = size / 24
         ZStack {
-            RadioWaves().stroke(color, style: StrokeStyle(lineWidth: 1.8 * size / 24, lineCap: .round))
-            Circle().fill(dot).frame(width: 5 * size / 24, height: 5 * size / 24)
+            PortMark().stroke(color, style: StrokeStyle(lineWidth: PortMark.line * k, lineCap: .round))
+            Circle().fill(dot).frame(width: 2 * PortMark.dot * k, height: 2 * PortMark.dot * k)
+                .position(PortMark.center(in: CGRect(x: 0, y: 0, width: size, height: size)))
         }
         .frame(width: size, height: size)
     }
@@ -784,7 +793,7 @@ struct IconButton: View {
                 .frame(width: width, height: height)
         }
         .buttonStyle(HoverStyle(radius: 6))
-        .foregroundColor(P.soft)
+        .foregroundColor(P.second)
         .help(help)
     }
 }
@@ -794,25 +803,16 @@ struct CountBadge: View {
     var body: some View {
         Text("\(n)")
             .font(.system(size: 10.5, weight: .medium)).monospacedDigit()
-            .foregroundColor(Color(hex: 0xC6CBD7))
+            .foregroundColor(P.second)
             .padding(.horizontal, 5).padding(.vertical, 1)
             .frame(minWidth: 16)
-            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.09)))
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(P.fill))
     }
 }
 
-struct PortBadge: View {
-    let s: Server
-    var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(s.tone).frame(width: 6, height: 6)
-            Text(verbatim: "\(s.port)").font(T.port)
-        }
-        .foregroundColor(s.tone)
-        .frame(width: 60, height: 22)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(s.tone.opacity(0.11)))
-        .help(s.kindTitle)
-    }
+struct StatusDot: View {
+    let color: Color
+    var body: some View { Circle().fill(color).frame(width: 7, height: 7) }
 }
 
 struct GroupLogo: View {
@@ -825,9 +825,9 @@ struct GroupLogo: View {
         } else {
             Image(systemName: group == L("Автозапуск", "Autostart") ? "clock.arrow.circlepath" : "server.rack")
                 .font(.system(size: size * 0.55, weight: .medium))
-                .foregroundColor(P.soft)
+                .foregroundColor(P.second)
                 .frame(width: size, height: size)
-                .background(RoundedRectangle(cornerRadius: size * 0.25, style: .continuous).fill(Color.white.opacity(0.10)))
+                .background(RoundedRectangle(cornerRadius: size * 0.25, style: .continuous).fill(P.fill))
         }
     }
 }
@@ -838,25 +838,43 @@ struct ServerRow: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                PortBadge(s: s)
+            HStack(spacing: 8) {
+                StatusDot(color: s.tone).frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(s.title).font(T.bodyStrong).lineLimit(1)
-                    Text(s.service + " · " + fmtUptime(s.etime))
-                        .font(T.caption).foregroundColor(P.muted).lineLimit(1)
+                    Text(s.title).font(T.body).lineLimit(1)
+                    Text([s.service, fmtUptime(s.etime), fmtMem(s.memKB)].joined(separator: " · "))
+                        .font(T.caption).monospacedDigit().foregroundColor(P.second).lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                Text(restore ? L("Показать", "Show") : fmtMem(s.memKB))
-                    .font(T.caption).monospacedDigit().foregroundColor(P.second)
+                Text(verbatim: "\(s.port)").font(T.port).foregroundColor(P.second)
                 Image(systemName: restore ? "eye" : "chevron.right")
                     .font(.system(size: restore ? 11 : 9, weight: .semibold))
-                    .foregroundColor(Color(hex: 0x8F96A9))
+                    .foregroundColor(P.muted)
             }
             .padding(.horizontal, 8)
             .frame(height: M.rowHeight)
         }
         .buttonStyle(HoverStyle())
         .help(restore ? L("Вернуть в список", "Show in the list again") : s.kindTitle + " · " + s.title)
+    }
+}
+
+/// Строка с системным переключателем.
+struct ToggleRow: View {
+    let symbol: String
+    let title: String
+    let on: Bool
+    let action: () -> Void
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 12.5)).frame(width: 16).foregroundColor(P.second)
+            Text(title).font(T.body)
+            Spacer(minLength: 6)
+            Toggle(title, isOn: Binding(get: { on }, set: { _ in action() }))
+                .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 30)
     }
 }
 
@@ -869,9 +887,9 @@ struct ActionRow<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: 8) {
                 Image(systemName: symbol).font(.system(size: 12.5)).frame(width: 16)
-                    .foregroundColor(danger ? P.red : Color(hex: 0xBEC6D8))
+                    .foregroundColor(danger ? P.red : P.second)
                 Text(title).font(T.body).foregroundColor(danger ? P.red : P.text)
                 Spacer(minLength: 6)
                 trailing
@@ -886,18 +904,6 @@ struct ActionRow<Trailing: View>: View {
 extension ActionRow where Trailing == EmptyView {
     init(symbol: String, title: String, danger: Bool = false, action: @escaping () -> Void) {
         self.init(symbol: symbol, title: title, danger: danger, action: action) { EmptyView() }
-    }
-}
-
-struct Switch: View {
-    let on: Bool
-    var body: some View {
-        Capsule().fill(on ? Color(hex: 0x2BC184) : Color(hex: 0x676E7F))
-            .frame(width: 28, height: 16)
-            .overlay(alignment: on ? .trailing : .leading) {
-                Circle().fill(.white).frame(width: 12, height: 12).padding(2).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
-            }
-            .animation(.easeOut(duration: 0.16), value: on)
     }
 }
 
@@ -943,22 +949,14 @@ struct EmptyState: View {
     }
 }
 
-struct HeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
 /// Прокрутка, которая по высоте подстраивается под содержимое (но не выше maxHeight).
 struct FitScroll<Content: View>: View {
     let maxHeight: CGFloat
     @ViewBuilder var content: Content
-    @State private var height: CGFloat = 0
     var body: some View {
-        ScrollView(showsIndicators: height > maxHeight) {
-            content.background(GeometryReader { g in Color.clear.preference(key: HeightKey.self, value: g.size.height) })
-        }
-        .frame(height: min(max(height, 1), maxHeight))
-        .onPreferenceChange(HeightKey.self) { height = $0 }
+        ScrollView { content }
+            .frame(maxHeight: maxHeight)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -986,7 +984,7 @@ struct ListPage: View {
                     Logo()
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Portly").font(T.title)
-                        Text(plural(st.visible.count) + " · " + fmtMem(st.totalMem))
+                        Text(st.visible.isEmpty ? L("Нет серверов", "No servers") : plural(st.visible.count) + " · " + fmtMem(st.totalMem))
                             .font(T.caption).monospacedDigit().foregroundColor(P.second)
                     }
                 }
@@ -998,9 +996,8 @@ struct ListPage: View {
             .frame(height: 54)
 
             if st.visible.isEmpty {
-                Rule().padding(.horizontal, M.inset)
                 EmptyState(symbol: nil, title: L("Всё тихо", "All quiet"),
-                           subtitle: L("Нет запущенных серверов", "No servers are running"))
+                           subtitle: L("Запущенные серверы появятся здесь", "Running servers will show up here"))
             } else {
                 FitScroll(maxHeight: st.maxHeight) {
                     VStack(spacing: 0) {
@@ -1034,9 +1031,8 @@ struct ListPage: View {
                     .help(L("Выйти из Portly", "Quit Portly"))
                 }
                 .font(T.small)
-                .foregroundColor(Color(hex: 0xC4C9D6))
+                .foregroundColor(P.second)
                 .padding(.horizontal, 6).padding(.vertical, 5)
-                .background(Color.black.opacity(0.06))
             }
         }
     }
@@ -1070,8 +1066,7 @@ struct GroupSection: View {
                 ForEach(items) { s in ServerRow(s: s) { st.go(.detail(s.id)) } }
             }
         }
-        .padding(.horizontal, 6).padding(.top, 7).padding(.bottom, open ? 6 : 5)
-        .overlay(alignment: .top) { Rule().padding(.horizontal, M.inset) }
+        .padding(.horizontal, 6).padding(.bottom, 6)
     }
 }
 
@@ -1089,12 +1084,15 @@ struct DetailPage: View {
         }
     }
 
-    func fact(_ label: String, _ value: String) -> some View {
+    func fact(_ label: String, _ value: String, dot: Color? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label).foregroundColor(P.muted)
+            Text(label).foregroundColor(P.second)
             Spacer(minLength: 10)
-            Text(value).foregroundColor(P.text).multilineTextAlignment(.trailing).textSelection(.enabled)
-                .frame(maxWidth: 220, alignment: .trailing)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if let dot { StatusDot(color: dot) }
+                Text(value).multilineTextAlignment(.trailing).textSelection(.enabled)
+            }
+            .frame(maxWidth: 220, alignment: .trailing)
         }
         .font(T.small)
         .padding(.vertical, 4)
@@ -1104,7 +1102,7 @@ struct DetailPage: View {
         let address = (s.http ? "http://" : "") + "localhost:\(s.port)"
         let cpu = String(format: "%.1f", s.cpu).replacingOccurrences(of: ".", with: isRU ? "," : ".")
         return VStack(spacing: 0) {
-            SubHeader(title: s.title) { PortBadge(s: s) }
+            SubHeader(title: s.title)
             FitScroll(maxHeight: st.maxHeight) {
                 PageBody {
                     VStack(spacing: 0) {
@@ -1114,11 +1112,11 @@ struct DetailPage: View {
                             IconButton(symbol: "doc.on.doc", help: L("Скопировать адрес", "Copy address"), width: 24, height: 24) { st.copy(address) }
                         }
                         .padding(.leading, 10).padding(.trailing, 3).padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.14)))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(P.line))
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(P.fill))
                         .padding(.bottom, 6)
 
-                        fact(L("Доступ", "Access"), s.kindTitle + (s.exposed ? " · " + (st.lan ?? "*") + ":\(s.port)" : ""))
+                        fact(L("Доступ", "Access"), s.kindTitle, dot: s.tone)
+                        if s.exposed { fact(L("Адрес в сети", "Network address"), (st.lan ?? "*") + ":\(s.port)") }
                         fact(L("Запущен", "Started by"), s.launchedBy)
                         if let t = s.tunnel { fact(L("Туннель", "Tunnel"), t) }
                         if let i = s.image { fact(L("Образ", "Image"), i) }
@@ -1137,7 +1135,6 @@ struct DetailPage: View {
                             ActionRow(symbol: "network", title: L("Открыть по адресу в сети", "Open via Network Address")) { st.open("http://\(ip):\(s.port)") }
                         }
                     }
-                    ActionRow(symbol: "doc.on.doc", title: L("Скопировать адрес", "Copy Address")) { st.copy(address) }
                     if let c = s.cwd {
                         ActionRow(symbol: "folder", title: L("Показать в Finder", "Show in Finder")) { st.reveal(c) }
                     }
@@ -1189,26 +1186,18 @@ struct SettingsPage: View {
         VStack(spacing: 0) {
             SubHeader(title: L("Настройки", "Settings"))
             PageBody {
-                ActionRow(symbol: "power", title: L("Запускать при входе", "Launch at Login"), action: { st.toggleLogin() }) {
-                    Switch(on: st.launchAtLogin)
-                }
-                ActionRow(symbol: "server.rack", title: L("Показывать служебные порты", "Show Service Ports"), action: { st.toggleAll() }) {
-                    Switch(on: st.showAll)
-                }
-                ActionRow(symbol: "eye.slash", title: L("Скрытые серверы", "Hidden Servers"), action: { st.go(.hidden) }) {
-                    if !st.hidden.isEmpty { CountBadge(n: st.hidden.count) }
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundColor(Color(hex: 0x8F96A9))
-                }
+                ToggleRow(symbol: "power", title: L("Запускать при входе", "Launch at Login"), on: st.launchAtLogin) { st.toggleLogin() }
+                ToggleRow(symbol: "server.rack", title: L("Показывать служебные порты", "Show Service Ports"), on: st.showAll) { st.toggleAll() }
                 PageRule()
-                Text(L("Цвета портов", "Port colors"))
-                    .font(T.section).foregroundColor(P.muted)
+                Text(L("Цвета точек", "Dot colors"))
+                    .font(T.section).foregroundColor(P.second)
                     .padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 4)
                 ForEach([(P.green, L("Только этот Mac", "This Mac only")),
                          (P.orange, L("Доступен из сети", "Reachable from network")),
                          (P.blue, L("Docker-контейнер", "Docker container"))], id: \.1) { item in
-                    HStack(spacing: 10) {
-                        Circle().fill(item.0).frame(width: 7, height: 7).padding(.horizontal, 4.5)
-                        Text(item.1).font(T.small).foregroundColor(Color(hex: 0xDFE3ED))
+                    HStack(spacing: 8) {
+                        StatusDot(color: item.0).frame(width: 16)
+                        Text(item.1).font(T.small)
                     }
                     .padding(.horizontal, 8).frame(height: 24)
                 }
@@ -1252,28 +1241,15 @@ struct ConfirmPage: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button(L("Отмена", "Cancel")) { st.goBack() }
-                    .buttonStyle(PillStyle())
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
                 Button(st.pending?.label ?? "") { st.applyStop() }
-                    .buttonStyle(PillStyle(danger: true))
+                    .buttonStyle(.borderedProminent).tint(P.red)
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 10)
         }
         .padding(M.inset + 2)
-    }
-}
-
-struct PillStyle: ButtonStyle {
-    var danger = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .medium))
-            .foregroundColor(danger ? Color(hex: 0xFF9797) : .white)
-            .padding(.horizontal, 11).padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(danger ? Color(hex: 0xFF6767).opacity(configuration.isPressed ? 0.32 : 0.16)
-                             : Color.white.opacity(configuration.isPressed ? 0.14 : 0.09)))
     }
 }
 
@@ -1286,31 +1262,67 @@ struct ToastView: View {
             Text(toast.text).lineLimit(2)
             if let label = toast.actionLabel, let action = toast.action {
                 Button(label) { st.toast = nil; action() }
-                    .buttonStyle(.plain).foregroundColor(P.green).font(.system(size: 12, weight: .medium))
+                    .buttonStyle(.plain).foregroundColor(.accentColor).font(.system(size: 12, weight: .medium))
             }
         }
         .font(T.small)
         .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(hex: 0x2C3140)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.15)))
-        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(P.line))
+        .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
     }
+}
+
+/// Высоты экранов, которые сейчас в панели: при переходе их два — старый и новый.
+struct PageHeights: PreferenceKey {
+    struct Item: Equatable { let page: Page; let height: CGFloat }
+    static var defaultValue: [Item] = []
+    static func reduce(value: inout [Item], nextValue: () -> [Item]) { value += nextValue() }
+}
+
+/// Передаёт каждое промежуточное значение анимируемой высоты: окно растёт на той же кривой, что и содержимое.
+struct HeightFollower: ViewModifier, Animatable {
+    var height: CGFloat
+    let onChange: (CGFloat) -> Void
+    var animatableData: CGFloat {
+        get { height }
+        set { height = newValue }
+    }
+    func body(content: Content) -> some View { content.onChange(of: height) { onChange($0) } }
 }
 
 struct RootView: View {
     @EnvironmentObject var st: Store
+    var onHeight: (CGFloat) -> Void = { _ in }
+    @State private var heights: [PageHeights.Item] = []
+    @State private var height: CGFloat = 0
     var body: some View {
-        ZStack(alignment: .bottom) {
-            page.transition(.opacity)
+        let current = st.page
+        ZStack(alignment: .top) {
+            page.fixedSize(horizontal: false, vertical: true)
+                .background(GeometryReader { g in
+                    Color.clear.preference(key: PageHeights.self, value: [.init(page: current, height: g.size.height)])
+                })
+                .transition(.opacity)
+        }
+        .animation(M.motion, value: st.visible.map(\.id))
+        .frame(width: P.width)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .bottom) {
             if let t = st.toast {
                 ToastView(toast: t).padding(.bottom, 44).transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .frame(width: P.width)
-        .background(P.background)
+        .onPreferenceChange(PageHeights.self) { heights = $0; follow() }
+        .onChange(of: st.page) { _ in follow() }
+        .modifier(HeightFollower(height: height, onChange: onHeight))
         .foregroundColor(P.text)
         .font(T.body)
-        .environment(\.colorScheme, .dark)
+    }
+
+    func follow() {
+        guard let h = heights.last(where: { $0.page == st.page })?.height, h != height else { return }
+        withAnimation(height == 0 ? nil : M.motion) { height = h }
     }
 
     @ViewBuilder var page: some View {
@@ -1327,31 +1339,103 @@ struct RootView: View {
 
 // MARK: - Приложение
 
-final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+/// Панель под значком в строке меню, как у Wi-Fi и Пункта управления: без стрелки, на системном материале.
+/// Принимает клавиатуру, не отбирая активность у текущего приложения.
+final class MenuPanel: NSPanel {
+    let host: NSHostingView<AnyView>
+    override var canBecomeKey: Bool { true }
+
+    init(store: Store) {
+        host = NSHostingView(rootView: AnyView(EmptyView()))
+        super.init(contentRect: NSRect(x: 0, y: 0, width: P.width, height: 100),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        level = .popUpMenu
+        collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
+        animationBehavior = .none
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        allowsToolTipsWhenApplicationIsInactive = true
+
+        let back = NSVisualEffectView()
+        back.material = .popover
+        back.state = .active
+        back.maskImage = Self.mask
+        contentView = back
+
+        host.rootView = AnyView(RootView(onHeight: { [weak self] in self?.setHeight($0) })
+            .clipShape(RoundedRectangle(cornerRadius: M.panelRadius))
+            .environmentObject(store))
+        host.sizingOptions = [.intrinsicContentSize]
+        setContentSize(NSSize(width: P.width, height: host.fittingSize.height))
+        host.sizingOptions = []   // дальше высотой управляет setHeight
+        host.frame = back.bounds
+        host.autoresizingMask = [.width, .height]
+        back.addSubview(host)
+    }
+
+    static let mask: NSImage = {
+        let r = M.panelRadius, side = r * 2 + 1
+        let img = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+            return true
+        }
+        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        img.resizingMode = .stretch
+        return img
+    }()
+
+    /// Верхний край остаётся на месте, меняется только нижний.
+    func setHeight(_ h: CGFloat) {
+        guard h > 0, h != frame.height else { return }
+        setFrame(NSRect(x: frame.minX, y: frame.maxY - h, width: frame.width, height: h), display: true)
+        invalidateShadow()
+    }
+
+    func show(under button: NSRect, on screen: NSRect) {
+        let x = max(screen.minX + 8, min(button.minX, screen.maxX - frame.width - 8))
+        setFrameTopLeftPoint(NSPoint(x: x, y: min(button.minY, screen.maxY) - 5))
+        makeKeyAndOrderFront(nil)
+    }
+
+    func fadeOut(then done: @escaping () -> Void) {
+        ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup({ c in
+            c.duration = 0.15
+            animator().alphaValue = 0
+        }, completionHandler: { self.orderOut(nil); done() })
+    }
+}
+
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    var popover: NSPopover?   // создаётся на время показа: его окно держит ~3 МБ графической памяти
+    var panel: MenuPanel?     // создаётся на время показа: его окно держит ~3 МБ графической памяти
     let store = Store()
     let queue = DispatchQueue(label: "portly.refresh")
     var refreshing = false
-    var monitor: Any?
+    var monitors: [Any] = []
     var bag: AnyCancellable?
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
-        let img = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: "Portly")?
-            .withSymbolConfiguration(cfg)
-        img?.isTemplate = true
-        item.button?.image = img
+        item.button?.image = PortMark.menuBarImage(size: 18)
         item.button?.imagePosition = .imageLeading
         item.button?.target = self
         item.button?.action = #selector(toggle)
+        item.button?.sendAction(on: .leftMouseDown)   // панель открывается по нажатию, как системные
 
         store.onRefresh = { [weak self] in self?.refresh() }
+        store.onLeave = { [weak self] in self?.close() }
         bag = store.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { self?.updateButton() } }
         refresh()
         let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.refresh() }
         t.tolerance = 1.5
         RunLoop.main.add(t, forMode: .common)
+        // Первая вёрстка SwiftUI в разы медленнее следующих: делаем её заранее, чтобы первое нажатие не подтормаживало
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            autoreleasepool { _ = MenuPanel(store: self.store) }
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     func refresh() {
@@ -1378,29 +1462,42 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func toggle() {
-        if let p = popover { p.performClose(nil); return }
-        guard let button = item.button else { return }
+        if panel != nil { close(); return }
+        guard let button = item.button, let screen = button.window?.screen ?? NSScreen.main else { return }
         store.history = []
         store.page = .list
         store.toast = nil
         store.lan = lanIP()
-        // Вид создаётся на время показа и освобождается при закрытии — в фоне память не тратится
-        let host = NSHostingController(rootView: RootView().environmentObject(store))
-        host.sizingOptions = .preferredContentSize
-        let p = NSPopover()
-        p.behavior = .transient
-        p.animates = true
+        // Панель создаётся на время показа и освобождается при закрытии — в фоне память не тратится
+        let p = MenuPanel(store: store)
         p.delegate = self
-        p.appearance = NSAppearance(named: .darkAqua)
-        p.contentViewController = host
-        popover = p
-        NSApp.activate(ignoringOtherApps: true)
-        p.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        panel = p
+        p.show(under: buttonFrame, on: screen.visibleFrame)
+        // после обработки нажатия кнопка сама снимает подсветку, поэтому включаем её следом
+        DispatchQueue.main.async { if self.panel != nil { button.highlight(true) } }
         refresh()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in
-            self?.handle(e) ?? e
-        }
+        monitors = [
+            NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] e in
+                self?.handle(e) ?? e
+            },
+            NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+                self?.closeUnlessOnButton()
+            },
+        ].compactMap { $0 }
     }
+
+    var buttonFrame: NSRect {
+        guard let b = item.button, let w = b.window else { return .zero }
+        return w.convertToScreen(b.convert(b.bounds, to: nil))
+    }
+
+    /// Нажатие на сам значок обработает toggle — иначе панель закрылась бы и тут же открылась снова.
+    func closeUnlessOnButton() {
+        if NSEvent.pressedMouseButtons & 1 != 0, buttonFrame.contains(NSEvent.mouseLocation) { return }
+        close()
+    }
+
+    func windowDidResignKey(_ n: Notification) { closeUnlessOnButton() }
 
     func handle(_ e: NSEvent) -> NSEvent? {
         if e.type == .flagsChanged {
@@ -1414,7 +1511,7 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         switch e.keyCode {
         case 53:  // Esc
-            if store.page == .list { popover?.performClose(nil) } else { store.goBack() }
+            if store.page == .list { close() } else { store.goBack() }
             return nil
         case 123: // ←
             if store.page != .list { store.goBack(); return nil }
@@ -1424,15 +1521,19 @@ final class App: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    func popoverDidClose(_ n: Notification) {
-        if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+    func close() {
+        guard let p = panel else { return }
+        panel = nil
+        p.delegate = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        item.button?.highlight(false)
         store.optionDown = false
-        // Отпускаем панель целиком (вид и окно) и через секунду отдаём освободившуюся память системе
-        DispatchQueue.main.async {
-            self.popover?.contentViewController = nil
-            self.popover = nil
+        p.fadeOut {
+            // Отпускаем вид и окно и через секунду отдаём освободившуюся память системе
+            p.contentView = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { malloc_zone_pressure_relief(nil, 0) }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { malloc_zone_pressure_relief(nil, 0) }
     }
 }
 
@@ -1483,8 +1584,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--render"), i + 1 < CommandLine
     case "empty": st.servers = []
     default: break
     }
-    let host = NSHostingView(rootView: RootView().environmentObject(st))
-    host.appearance = NSAppearance(named: .darkAqua)
+    let host = NSHostingView(rootView: RootView().background(Color(nsColor: .windowBackgroundColor)).environmentObject(st))
     let win = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: P.width, height: 600), styleMask: .borderless,
                        backing: .buffered, defer: false)
     win.contentView = host
